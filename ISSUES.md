@@ -348,3 +348,18 @@ In this order. Discuss the design with the owner before coding.
   already the tag). The installer has an *Add CloudSync to my PATH* task on
   its *Select Additional Tasks* page, ticked by default. Compiles on Inno
   Setup 6.7.3; the new page was not yet seen running.
+
+## 16. Tray menu items were not greyed out when they could do nothing
+
+- **Found:** 2026-11-12, trying the tray.
+- **Symptom:** Sync now stayed clickable when everything was already
+  uploaded, and other items were greyed only for "not running".
+- **Cause:** the menu knew only whether the sync was running, not what it was
+  doing.
+- **Solved:** the menu now gets the sync's phase (idle, change waiting,
+  uploading, retrying, starting, stopping) and greys each item by it, with the
+  reason in brackets, e.g. `Sync now (already up to date)`. The sync reports a
+  new state, `changes waiting to upload`, for the few seconds between a change
+  and its upload, so Sync now is clickable then. Open folder, Open log and
+  Start at login also grey when their target is missing. Unit-tested for every
+  phase; not yet seen in the real menu.

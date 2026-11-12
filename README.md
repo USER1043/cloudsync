@@ -182,8 +182,11 @@ icon's colour and tooltip show the sync's state (green in sync, blue
 working, amber offline or retrying, red failing or needs you, grey paused or
 stopped). Click it for a menu:
 
-- **Sync now**, and **Pause / Resume syncing**. Pausing holds uploads until
-  you resume; the next pass picks up everything changed meanwhile. A
+- **Sync now**, and **Pause / Resume syncing**. Sync now is only available
+  when there is something to do: changes about to upload, or a retry waiting
+  out its delay (offline, failing). When everything is uploaded, or an
+  upload is running, it is greyed with the reason in brackets. Pausing holds
+  uploads until you resume; the next pass picks up everything changed meanwhile. A
   shutdown or stop still uploads first.
 - **Stop sync / Start sync.** Stop uploads the last changes and ends the
   background sync; the icon stays, so you can start it again. (It starts

@@ -134,3 +134,40 @@ func TestControlNeverBlocks(t *testing.T) {
 		t.Errorf("queued %d, want 2", len(dm.ctl))
 	}
 }
+
+func TestPhaseOf(t *testing.T) {
+	for _, tc := range []struct {
+		state   string
+		running bool
+		want    notify.Phase
+	}{
+		{"in sync", true, notify.PhaseIdle},
+		{statePaused, true, notify.PhaseIdle},
+		{stateWaiting, true, notify.PhaseWaiting},
+		{"uploading", true, notify.PhaseWorking},
+		{"offline", true, notify.PhaseTrouble},
+		{"failing", true, notify.PhaseTrouble},
+		{"retrying files that failed", true, notify.PhaseTrouble},
+		{"paused: Drive is full", true, notify.PhaseTrouble},
+		{"starting", true, notify.PhaseStarting},
+		{"catching up with Drive", true, notify.PhaseStarting},
+		{"", true, notify.PhaseStarting},
+		{"stopping", true, notify.PhaseStopping},
+		{"in sync", false, notify.PhaseOff}, // a stale file from a sync that has exited
+	} {
+		if got := phaseOf(runStatus{State: tc.state}, tc.running); got != tc.want {
+			t.Errorf("phaseOf(%q, running=%v) = %d, want %d", tc.state, tc.running, got, tc.want)
+		}
+	}
+}
+
+func TestStatusKeeperCurrent(t *testing.T) {
+	k := newStatusKeeper(t.TempDir())
+	if k.current() != "starting" {
+		t.Errorf("new keeper's state = %q", k.current())
+	}
+	k.set(stateWaiting, "")
+	if k.current() != stateWaiting {
+		t.Errorf("state = %q", k.current())
+	}
+}

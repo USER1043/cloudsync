@@ -154,6 +154,7 @@ func (t *trayApp) snapshot() notify.Snapshot {
 		Status:       statusLine(st, running),
 		Running:      running,
 		Paused:       running && st.State == statePaused,
+		Phase:        phaseOf(st, running),
 		StartAtLogin: t.svc.registered(),
 	}
 	_, err := os.Stat(backgroundExe(t.p))
@@ -161,7 +162,13 @@ func (t *trayApp) snapshot() notify.Snapshot {
 	_, err = os.Stat(filepath.Join(t.p.stateDir, logFileName))
 	s.CanOpenLogFile = err == nil
 	for _, root := range t.cfg.Roots {
-		s.Folders = append(s.Folders, root.Name)
+		f := notify.Folder{Name: root.Name}
+		if dir, err := root.LocalPath(); err == nil {
+			if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+				f.Available = true
+			}
+		}
+		s.Folders = append(s.Folders, f)
 	}
 	return s
 }

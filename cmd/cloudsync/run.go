@@ -476,6 +476,11 @@ func (dm *daemon) live(ctx context.Context) error {
 		case <-dm.w.C():
 			if failures == 0 && !paused { // otherwise the retry picks it up
 				sched.change(time.Now())
+				// So the tray can offer "Sync now" for the few seconds before
+				// the upload starts on its own.
+				if dm.st.current() == "in sync" {
+					dm.st.set(stateWaiting, "")
+				}
 			}
 		case err := <-dm.w.Errors():
 			dm.logf("Watching for changes: %v. Changes there are picked up by the next rescan.", err)

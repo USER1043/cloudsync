@@ -3,6 +3,7 @@ package notify
 import (
 	"encoding/binary"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,7 +40,8 @@ func find(m []menuItem, label string) (menuItem, bool) {
 }
 
 func TestBuildMenuRunning(t *testing.T) {
-	s := Snapshot{Status: "CloudSync: in sync", Running: true, Folders: []string{"MyFiles"},
+	s := Snapshot{Status: "CloudSync: in sync", Running: true, Phase: PhaseWaiting,
+		Folders:      []Folder{{Name: "MyFiles", Available: true}},
 		StartAtLogin: true, CanChangeLogin: true, CanOpenLogFile: true}
 	m := buildMenu(fullControls(), s)
 	want := []string{"CloudSync: in sync", "-", "Sync now", "Pause syncing", "Stop sync", "-",
@@ -55,42 +57,91 @@ func TestBuildMenuRunning(t *testing.T) {
 	}
 }
 
-func TestBuildMenuPausedAndStopped(t *testing.T) {
-	m := buildMenu(fullControls(), Snapshot{Running: true, Paused: true})
-	if _, ok := find(m, "Resume syncing"); !ok {
-		t.Errorf("paused menu = %q", labels(m))
-	}
-	if _, ok := find(m, "Pause syncing"); ok {
-		t.Error("paused menu still offers Pause")
-	}
-
-	m = buildMenu(fullControls(), Snapshot{Running: false})
-	if it, ok := find(m, "Start sync"); !ok || it.disabled {
-		t.Errorf("stopped menu: Start sync = %+v, %v", it, ok)
-	}
-	for _, l := range []string{"Sync now", "Pause syncing"} {
-		if it, ok := find(m, l); !ok || !it.disabled {
-			t.Errorf("%s should be greyed when sync isn't running: %+v", l, it)
+// TestMenuEnabling checks, for each thing the sync can be doing, which of the
+// action items can be clicked, and that a greyed one says why.
+func TestMenuEnabling(t *testing.T) {
+	type enabled struct{ syncNow, pause, stop, start, resume bool }
+	for _, tc := range []struct {
+		name string
+		s    Snapshot
+		want enabled
+	}{
+		{"not running", Snapshot{Phase: PhaseOff}, enabled{start: true}},
+		{"starting up", Snapshot{Running: true, Phase: PhaseStarting}, enabled{stop: true}},
+		{"all uploaded", Snapshot{Running: true, Phase: PhaseIdle}, enabled{pause: true, stop: true}},
+		{"change waiting", Snapshot{Running: true, Phase: PhaseWaiting}, enabled{syncNow: true, pause: true, stop: true}},
+		{"uploading", Snapshot{Running: true, Phase: PhaseWorking}, enabled{pause: true, stop: true}},
+		{"offline or retrying", Snapshot{Running: true, Phase: PhaseTrouble}, enabled{syncNow: true, pause: true, stop: true}},
+		{"stopping", Snapshot{Running: true, Phase: PhaseStopping}, enabled{}},
+		{"paused", Snapshot{Running: true, Paused: true, Phase: PhaseIdle}, enabled{syncNow: true, resume: true, stop: true}},
+	} {
+		m := buildMenu(fullControls(), tc.s)
+		check := func(prefix string, want bool) {
+			t.Helper()
+			var got, found bool
+			for _, it := range m {
+				if strings.HasPrefix(it.label, prefix) {
+					found, got = true, !it.disabled
+					if it.disabled && !strings.Contains(it.label, "(") {
+						t.Errorf("%s: %q is greyed without saying why", tc.name, it.label)
+					}
+				}
+			}
+			if want && !found {
+				t.Errorf("%s: no %q item", tc.name, prefix)
+			} else if got != want {
+				t.Errorf("%s: %q enabled = %v, want %v", tc.name, prefix, got, want)
+			}
 		}
-	}
-	m = buildMenu(fullControls(), Snapshot{StartSyncCannot: "not signed in"})
-	if it, _ := find(m, "Start sync"); !it.disabled {
-		t.Error("Start sync should be greyed when it can't work")
+		check("Sync now", tc.want.syncNow)
+		check("Stop sync", tc.want.stop)
+		if tc.s.Paused {
+			check("Resume syncing", tc.want.resume)
+		} else {
+			check("Pause syncing", tc.want.pause)
+		}
+		if !tc.s.Running {
+			check("Start sync", tc.want.start)
+		}
 	}
 }
 
-func TestBuildMenuSeveralFoldersAndMissingCallbacks(t *testing.T) {
-	m := buildMenu(fullControls(), Snapshot{Running: true, Folders: []string{"A", "B"}})
-	if _, ok := find(m, "Open folder: B"); !ok {
-		t.Errorf("menu = %q", labels(m))
+func TestBuildMenuStoppedHasNoStopOrResume(t *testing.T) {
+	m := buildMenu(fullControls(), Snapshot{Phase: PhaseOff})
+	for _, l := range []string{"Stop sync", "Resume syncing"} {
+		if _, ok := find(m, l); ok {
+			t.Errorf("a stopped sync still offers %q: %q", l, labels(m))
+		}
 	}
+	if it, ok := find(m, "Start sync"); !ok || it.disabled {
+		t.Errorf("Start sync = %+v, %v", it, ok)
+	}
+}
+
+func TestBuildMenuGreysWhatIsMissing(t *testing.T) {
+	m := buildMenu(fullControls(), Snapshot{Running: true, Phase: PhaseIdle,
+		Folders: []Folder{{Name: "A", Available: true}, {Name: "B", Available: false}}})
+	if it, ok := find(m, "Open folder: A"); !ok || it.disabled {
+		t.Errorf("Open folder: A = %+v, %v", it, ok)
+	}
+	if it, ok := find(m, "Open folder: B (not found)"); !ok || !it.disabled {
+		t.Errorf("a missing folder should be greyed: %q", labels(m))
+	}
+	if it, ok := find(m, "Open log (no log yet)"); !ok || !it.disabled {
+		t.Errorf("no log file should grey Open log: %q", labels(m))
+	}
+	if it, ok := find(m, "Start at login (not installed)"); !ok || !it.disabled {
+		t.Errorf("an uninstalled program should grey Start at login: %q", labels(m))
+	}
+}
+
+func TestBuildMenuMissingCallbacks(t *testing.T) {
 	// A tray with only an Exit item has no stray separators.
-	m = buildMenu(Controls{Exit: func() {}}, Snapshot{Status: "x"})
+	m := buildMenu(Controls{Exit: func() {}}, Snapshot{Status: "x"})
 	if got, want := labels(m), []string{"x", "-", "Exit"}; !slices.Equal(got, want) {
 		t.Errorf("menu = %q, want %q", got, want)
 	}
 }
-
 func TestChoose(t *testing.T) {
 	var syncNow, pause, resume, stop, start, folder, login atomic.Int32
 	var gotFolder, gotLogin atomic.Int32
@@ -105,7 +156,7 @@ func TestChoose(t *testing.T) {
 			}
 		},
 	}
-	running := Snapshot{Running: true, Folders: []string{"A", "B"}}
+	running := Snapshot{Running: true, Folders: []Folder{{Name: "A"}, {Name: "B"}}}
 	for _, id := range []int{idSyncNow, idPauseResume, idStartStop, idFolder + 1, idLogin} {
 		if !choose(c, running, id) {
 			t.Errorf("item %d did nothing", id)

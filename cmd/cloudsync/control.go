@@ -22,8 +22,34 @@ const (
 	ctlResume
 )
 
-// statePaused is runStatus.State while the owner has paused syncing.
-const statePaused = "paused by you"
+const (
+	// statePaused is runStatus.State while the owner has paused syncing.
+	statePaused = "paused by you"
+	// stateWaiting is when a change has been seen and its upload is about to
+	// start, once the folder has been quiet a moment.
+	stateWaiting = "changes waiting to upload"
+)
+
+// phaseOf says what the sync is up to, in the terms the tray menu needs to
+// decide what can be clicked.
+func phaseOf(st runStatus, running bool) notify.Phase {
+	if !running {
+		return notify.PhaseOff
+	}
+	switch st.State {
+	case "in sync", statePaused:
+		return notify.PhaseIdle
+	case stateWaiting:
+		return notify.PhaseWaiting
+	case "uploading":
+		return notify.PhaseWorking
+	case "offline", "slowed down by Google", "paused: Drive is full", "waiting for Google Drive", "failing", "retrying files that failed":
+		return notify.PhaseTrouble
+	case "stopping":
+		return notify.PhaseStopping
+	}
+	return notify.PhaseStarting // "starting", "catching up with Drive", or not known yet
+}
 
 const trayLockFile = "tray.lock"
 

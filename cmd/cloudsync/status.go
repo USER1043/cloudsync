@@ -83,6 +83,13 @@ func (k *statusKeeper) set(state, detail string) {
 	k.save()
 }
 
+// current is the state last recorded.
+func (k *statusKeeper) current() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.st.State
+}
+
 // warn records a notification, replacing an older one with its key.
 func (k *statusKeeper) warn(m notify.Message) {
 	k.mu.Lock()

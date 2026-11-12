@@ -123,7 +123,12 @@ and change one only after discussing it. Problems and open work are in
   *Pause* keeps the process but holds uploads (a shutdown or stop still
   uploads); *Stop sync* ends the process after its flush but keeps the tray
   and login entry; *Exit* stops the sync, then the tray, but keeps start at
-  login. `cloudsync start` brings back whichever is missing; `stop` and
+  login. Items grey out when they can't do anything, and say why in
+  brackets: Sync now only for changes waiting, a retry waiting out its delay,
+  or one pass while paused (the sync reports `changes waiting to upload` for
+  the few seconds before an upload starts); Pause not while starting or
+  stopping; Stop not while stopping; Open folder / Open log only if they
+  exist. `cloudsync start` brings back whichever is missing; `stop` and
   `update` close both, since both hold the program file. A second tray
   exits at once (a lock file). At login the tray starts the sync, so Stop
   sync lasts until the next login.
