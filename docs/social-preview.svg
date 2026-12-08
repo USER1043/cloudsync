@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#111a2b"/>
+    </linearGradient>
+    <linearGradient id="cloud" gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="0" y2="26.5">
+      <stop offset="0" stop-color="#5aa2ff"/>
+      <stop offset="1" stop-color="#2f7be8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#4493f8" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#4493f8" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="head" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="2.4" markerHeight="2.4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ffffff"/>
+    </marker>
+    <marker id="h2" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4493f8"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <circle cx="330" cy="300" r="260" fill="url(#glow)"/>
+
+  <!-- Cloud: the same shape as the tray icon (32-unit grid), scaled x11 -->
+  <g transform="translate(150 125) scale(11)">
+    <g fill="url(#cloud)">
+      <circle cx="9" cy="20" r="6.5"/>
+      <circle cx="16" cy="14" r="8"/>
+      <circle cx="23.5" cy="19.5" r="7"/>
+      <rect x="9" y="19" width="14.5" height="7.5"/>
+    </g>
+    <!-- two circling arrows -->
+    <g fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round">
+      <path d="M12.2 16.2 A4.6 4.6 0 0 1 20.2 15.6" marker-end="url(#head)"/>
+      <path d="M20.8 19.8 A4.6 4.6 0 0 1 12.8 20.4" marker-end="url(#head)"/>
+    </g>
+  </g>
+
+  <!-- Text -->
+  <g font-family="'Adwaita Sans','Noto Sans','Segoe UI',sans-serif">
+    <text x="560" y="262" font-size="96" font-weight="700" fill="#e6edf3" letter-spacing="-2">CloudSync</text>
+    <text x="563" y="320" font-size="31" fill="#9198a1">One folder, identical on Windows and Linux,</text>
+    <text x="563" y="362" font-size="31" fill="#9198a1">synced through Google Drive.</text>
+
+    <!-- Windows <-> Drive <-> Linux -->
+    <g font-size="22" font-weight="600" fill="#e6edf3">
+      <rect x="563" y="410" width="140" height="52" rx="26" fill="#161b22" stroke="#3d444d" stroke-width="2"/>
+      <text x="633" y="443" text-anchor="middle">Windows</text>
+
+      <line x1="716" y1="436" x2="764" y2="436" stroke="#4493f8" stroke-width="3" marker-start="url(#h2)" marker-end="url(#h2)"/>
+
+      <rect x="777" y="410" width="180" height="52" rx="26" fill="#1a2a44" stroke="#4493f8" stroke-width="2"/>
+      <text x="867" y="443" text-anchor="middle">Google Drive</text>
+
+      <line x1="970" y1="436" x2="1018" y2="436" stroke="#4493f8" stroke-width="3" marker-start="url(#h2)" marker-end="url(#h2)"/>
+
+      <rect x="1031" y="410" width="110" height="52" rx="26" fill="#161b22" stroke="#3d444d" stroke-width="2"/>
+      <text x="1086" y="443" text-anchor="middle">Linux</text>
+    </g>
+
+    <text x="563" y="520" font-size="20" fill="#6e7681">Written in Go  ·  Live sync, catch-up at login, uploads before shutdown</text>
+  </g>
+</svg>
