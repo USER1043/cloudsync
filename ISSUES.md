@@ -25,12 +25,18 @@ In this order. Discuss the design with the owner before coding.
 3. **Still untested on Windows:** `update` going back to the previous
    version when the new build doesn't start; behaviour when offline; the
    Recycle Bin refusing a file.
-4. **Kept folders listed in every plan** (#12).
-5. **Rename detection** (#6): move instead of upload + trash.
-6. **`client_secret.json` permissions** (#4).
-7. **Adaptive big-delete guard:** tune the threshold from the delete log
+4. **Check on Fedora** the Linux side of the Windows-session changes, now
+   running there but not yet tried: the tray-manager controls in
+   `control.go` (sync now, pause, resume) and the changes to `run.go`,
+   `setup.go` and `setup_linux.go`; and, after the first release, the
+   Linux tarball with `installer/install.sh`, both a fresh install and
+   one over a running CloudSync (it should run `update`).
+5. **Kept folders listed in every plan** (#12).
+6. **Rename detection** (#6): move instead of upload + trash.
+7. **`client_secret.json` permissions** (#4).
+8. **Adaptive big-delete guard:** tune the threshold from the delete log
    once there is data. It must never loosen the guard silently.
-8. **Optional, only if the owner asks:** a Drive change-feed check every
+9. **Optional, only if the owner asks:** a Drive change-feed check every
    ~10 min, on resume from sleep and on network return.
 
 ## Issues
@@ -350,20 +356,24 @@ In this order. Discuss the design with the owner before coding.
   its *Select Additional Tasks* page, ticked by default. Compiles on Inno
   Setup 6.7.3; the new page was not yet seen running.
 
-## 16. Tray menu items were not greyed out when they could do nothing
+## 16. A renamed sync folder was reported as "disappeared while syncing"
 
-- **Found:** 2026-11-12, trying the tray.
-- **Symptom:** Sync now stayed clickable when everything was already
-  uploaded, and other items were greyed only for "not running".
-- **Cause:** the menu knew only whether the sync was running, not what it was
-  doing.
-- **Solved:** the menu now gets the sync's phase (idle, change waiting,
-  uploading, retrying, starting, stopping) and greys each item by it, with the
-  reason in brackets, e.g. `Sync now (already up to date)`. The sync reports a
-  new state, `changes waiting to upload`, for the few seconds between a change
-  and its upload, so Sync now is clickable then. Open folder, Open log and
-  Start at login also grey when their target is missing. Unit-tested for every
-  phase; not yet seen in the real menu.
+- **Found:** 2026-11-24, on Fedora, after the owner renamed the synced
+  folder (`~/My_Files` → `~/MyFiles`) on 2026-11-23.
+- **Symptom:** `cloudsync run` failed every catch-up and live pass for over
+  a day with "`<folder>` disappeared while syncing (moved or deleted
+  meanwhile); the next pass catches up", and after 10 minutes notified
+  "CloudSync keeps failing". The message suggested a passing hiccup, so it
+  didn't say what to do. Nothing was deleted (a missing root is an error,
+  not an empty scan), but nothing synced either.
+- **Cause:** `localfs.Scan` returned the root's `stat` error as a plain
+  `*fs.PathError`, which `describe` reads as a single file vanishing mid-sync.
+- **Fix:** `Scan` returns a `*localfs.RootMissingError` (still
+  `fs.ErrNotExist` for `errors.Is`). `describe` says the folder doesn't
+  exist and to change `path` in `config.toml` and restart, or connect the
+  drive it's on; `cloudsync run` notifies at once ("CloudSync can't find
+  your synced folder") and keeps retrying, so a drive plugged back in still
+  recovers on its own. Tested in `errors_test.go` and `scan_test.go`.
 
 ## 17. A download that failed at the start is forgotten by `status` seconds later
 
@@ -382,3 +392,18 @@ In this order. Discuss the design with the owner before coding.
   found, and describe `cannotDownloadAbusiveFile` in plain words. Don't
   download flagged files automatically (`acknowledgeAbuse`). Decide with the
   owner.
+
+## 18. Tray menu items were not greyed out when they could do nothing
+
+- **Found:** 2026-11-12, trying the tray.
+- **Symptom:** Sync now stayed clickable when everything was already
+  uploaded, and other items were greyed only for "not running".
+- **Cause:** the menu knew only whether the sync was running, not what it was
+  doing.
+- **Solved:** the menu now gets the sync's phase (idle, change waiting,
+  uploading, retrying, starting, stopping) and greys each item by it, with the
+  reason in brackets, e.g. `Sync now (already up to date)`. The sync reports a
+  new state, `changes waiting to upload`, for the few seconds between a change
+  and its upload, so Sync now is clickable then. Open folder, Open log and
+  Start at login also grey when their target is missing. Unit-tested for every
+  phase; not yet seen in the real menu.
