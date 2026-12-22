@@ -49,6 +49,7 @@ In this order. Discuss the design with the owner before coding.
 | 10 | The Windows watcher could miss a change made right after it started | fixed |
 | 11 | Two tests fail on Windows because they create names Windows can't store | fixed |
 | 12 | A folder kept because it holds unsynced files is listed for removal in every plan | open |
+| 17 | A download that failed at the start is forgotten by `status` seconds later | open |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -363,3 +364,21 @@ In this order. Discuss the design with the owner before coding.
   and its upload, so Sync now is clickable then. Open folder, Open log and
   Start at login also grey when their target is missing. Unit-tested for every
   phase; not yet seen in the real menu.
+
+## 17. A download that failed at the start is forgotten by `status` seconds later
+
+- **Found:** 2026-12-22, checking the background sync on Windows.
+- **Symptom:** Google refused to download one PDF (`403
+  cannotDownloadAbusiveFile`: flagged as malware or spam). The log has the
+  failure, but `cloudsync status` shows no warning for it.
+- **Cause (by code review):** the catch-up records a `failed:<root>` warning.
+  The first live pass then compares only local changes, finds nothing to do,
+  and `passRoot` calls `afterSync` with an empty result, which clears that
+  warning although the file is still missing here.
+- **Also:** the warning says "CloudSync keeps trying", but failed downloads
+  are retried only at the next start or by `cloudsync sync`; and Google's
+  raw error is shown instead of a plain explanation.
+- **Possible fix:** let only a full sync clear failures that a full sync
+  found, and describe `cannotDownloadAbusiveFile` in plain words. Don't
+  download flagged files automatically (`acknowledgeAbuse`). Decide with the
+  owner.
