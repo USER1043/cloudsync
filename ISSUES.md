@@ -56,6 +56,7 @@ In this order. Discuss the design with the owner before coding.
 | 11 | Two tests fail on Windows because they create names Windows can't store | fixed |
 | 12 | A folder kept because it holds unsynced files is listed for removal in every plan | open |
 | 17 | A download that failed at the start is forgotten by `status` seconds later | open |
+| 19 | `status` says a file is waiting to upload, but the running sync leaves it for the next full sync | open |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -407,3 +408,18 @@ In this order. Discuss the design with the owner before coding.
   and its upload, so Sync now is clickable then. Open folder, Open log and
   Start at login also grey when their target is missing. Unit-tested for every
   phase; not yet seen in the real menu.
+
+## 19. `status` says a file is waiting to upload, but the running sync leaves it for the next full sync
+
+- **Found:** 2026-12-22, on Windows, after a file whose download had failed
+  (#17) was deleted in Drive and a fresh copy was saved in its place here.
+- **Symptom:** `cloudsync status` said "in sync" and also listed the file
+  under "Waiting to upload", but it wasn't uploaded and the log said nothing.
+- **Cause (by code review):** the catch-up puts paths it couldn't sync in
+  `session.unsynced`, and live passes skip those until the next full sync, so
+  they never upload over something they can't see. `status` plans with a new
+  session that has no such list, so it counts the file as waiting. A full
+  sync run separately doesn't update the running session's list either.
+- **Workaround:** `cloudsync sync`, or the next start.
+- **Possible fix:** share the list with `status` and say "needs a full sync",
+  or look the path up in Drive before skipping it. Decide with the owner.
