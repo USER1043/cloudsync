@@ -24,8 +24,8 @@ const (
 
 // showing makes a click on m show files of root in the file manager. Each
 // group belongs together, such as a file and its conflict copies, and is a
-// problem while at least need of its files exist. A click shows the first
-// group that still is one, so the owner can work through them.
+// problem while at least need of its files exist. A click shows every group
+// that still is one.
 func (dm *daemon) showing(m notify.Message, root string, need int, groups [][]string) notify.Message {
 	if !canShow {
 		return m
@@ -78,12 +78,18 @@ func (dm *daemon) localPath(root string) (string, error) {
 	return "", fmt.Errorf("no root named %q", root)
 }
 
-// toShow returns the paths to select: the files of the first group that has
-// at least need of them. If there is none, it is the nearest folder that
+// maxShown is how many folders one click opens at most (as tabs, in KDE's
+// file manager). The next ones show once some of these are dealt with.
+const maxShown = 10
+
+// toShow returns the paths to select: the files of every group that has at
+// least need of them. If there is none, it is the nearest folder that
 // exists around the first group's first file, which may not be here at all,
 // for instance because it can't be downloaded.
 func toShow(local string, need int, groups [][]string) []string {
 	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
+	var show []string
+	dirs := map[string]bool{}
 	for _, g := range groups {
 		var have []string
 		for _, rel := range g {
@@ -91,9 +97,19 @@ func toShow(local string, need int, groups [][]string) []string {
 				have = append(have, p)
 			}
 		}
-		if len(have) >= need {
-			return have
+		if len(have) < need {
+			continue
 		}
+		if dir := filepath.Dir(have[0]); !dirs[dir] {
+			if len(dirs) == maxShown {
+				continue
+			}
+			dirs[dir] = true
+		}
+		show = append(show, have...)
+	}
+	if len(show) > 0 {
+		return show
 	}
 	if len(groups) == 0 || len(groups[0]) == 0 {
 		return []string{local}

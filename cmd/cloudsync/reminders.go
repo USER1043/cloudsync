@@ -7,10 +7,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"github.com/USER1043/cloudsync/internal/config"
 	"github.com/USER1043/cloudsync/internal/engine"
 	"github.com/USER1043/cloudsync/internal/filter"
+	"github.com/USER1043/cloudsync/internal/gdrive"
 	"github.com/USER1043/cloudsync/internal/localfs"
 	"github.com/USER1043/cloudsync/internal/notify"
 	"github.com/USER1043/cloudsync/internal/reconcile"
@@ -186,9 +189,52 @@ func (dm *daemon) remind(root string, o openIssues, show bool) bool {
 			dm.resolve(m.Key)
 		case show:
 			ok = dm.alert(m) && ok
+		default:
+			// One of several was dealt with: say how many are left.
+			if w, found := dm.st.find(m.Key); found && w.Title == m.Title && w.Body != m.Body {
+				dm.alert(m)
+			}
 		}
 	}
 	return ok
+}
+
+// stuckFile is a file the catch-up couldn't download. A live pass doesn't
+// see Drive, so it can't retry it: it waits for the next start.
+type stuckFile struct {
+	filter.Issue
+	driveID string
+}
+
+// stuckFrom returns the downloads of run that failed.
+func stuckFrom(run *reconcile.Plan, failed []filter.Issue) []stuckFile {
+	ids := make(map[string]string)
+	for _, a := range run.Actions {
+		if a.Op == reconcile.Download {
+			ids[a.Rel] = a.DriveID
+		}
+	}
+	var out []stuckFile
+	for _, f := range failed {
+		if id := ids[f.Rel]; id != "" {
+			out = append(out, stuckFile{f, id})
+		}
+	}
+	return out
+}
+
+// recheckStuck forgets root's stuck files that are gone from Drive, which
+// settles them. Without an answer they stay.
+func (dm *daemon) recheckStuck(ctx context.Context, root string, stat func(context.Context, string) (gdrive.File, error)) {
+	if len(dm.stuck[root]) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	dm.stuck[root] = slices.DeleteFunc(dm.stuck[root], func(s stuckFile) bool {
+		f, err := stat(ctx, s.driveID)
+		return err == nil && f.Trashed
+	})
 }
 
 // remindLocal shows root's open issues from what this computer knows

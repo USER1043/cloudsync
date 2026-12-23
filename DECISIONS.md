@@ -193,6 +193,8 @@ and change one only after discussing it. Problems and open work are in
 - **Notifications are short** (owner, 2026-12-23): what happened and what to
   do, without how CloudSync works or which command lists more. Several files
   are only counted when their names get long (`named`, 80 characters).
+- **The tray icon is green only when nothing waits for the owner** (owner,
+  2026-12-23): amber with "!" while syncing works but files need a decision.
 - **A click on a notification opens what it is about** (owner, 2026-12-23):
   the files, the held deletes or the log. It only shows things; it never
   deletes or picks a version. Linux first; Windows is `ISSUES.md` #22.

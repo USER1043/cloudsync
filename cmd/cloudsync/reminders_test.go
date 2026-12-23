@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/USER1043/cloudsync/internal/engine"
 	"github.com/USER1043/cloudsync/internal/filter"
+	"github.com/USER1043/cloudsync/internal/gdrive"
 	"github.com/USER1043/cloudsync/internal/localfs"
 	"github.com/USER1043/cloudsync/internal/reconcile"
 )
@@ -117,5 +121,51 @@ func TestLinksAreSkippedQuietly(t *testing.T) {
 	l, _ := f.plan(0)
 	if got, want := opsOf(l.plan.Actions), []string{"upload real.txt"}; !slices.Equal(got, want) {
 		t.Errorf("plan = %q, want %q", got, want)
+	}
+}
+
+// A file that can't be downloaded keeps its warning through live passes,
+// which don't see Drive, until it is gone from there.
+func TestStuckDownloadKeepsWarning(t *testing.T) {
+	f := newLiveFixture(t)
+	run := &reconcile.Plan{Actions: []reconcile.Action{
+		{Rel: "bad.pdf", Op: reconcile.Download, DriveID: "id1"}, {Rel: "up.txt", Op: reconcile.Upload}}}
+	failed := []filter.Issue{{Rel: "bad.pdf", Reason: "blocked"}, {Rel: "up.txt", Reason: "locked"}}
+	dm := &daemon{st: newStatusKeeper(t.TempDir()), stuck: map[string][]stuckFile{"R": stuckFrom(run, failed)}}
+	if s := dm.stuck["R"]; len(s) != 1 || s[0].driveID != "id1" {
+		t.Fatalf("stuck = %+v, want bad.pdf only (uploads are retried live)", s)
+	}
+	answer := func(file gdrive.File, err error) func(context.Context, string) (gdrive.File, error) {
+		return func(context.Context, string) (gdrive.File, error) { return file, err }
+	}
+	pass := func() bool {
+		dm.afterSync(f.ctx, "R", &engine.Result{}, f.db)
+		w, ok := dm.st.find("failed:R")
+		return ok && w.Body == "bad.pdf: blocked."
+	}
+	if !pass() || !pass() {
+		t.Error("the warning went away although the file is still blocked")
+	}
+	dm.recheckStuck(f.ctx, "R", answer(gdrive.File{}, errors.New("offline")))
+	dm.recheckStuck(f.ctx, "R", answer(gdrive.File{ID: "id1"}, nil))
+	if !pass() {
+		t.Error("the warning went away without the file being gone")
+	}
+	dm.recheckStuck(f.ctx, "R", answer(gdrive.File{Trashed: true}, nil))
+	if dm.afterSync(f.ctx, "R", &engine.Result{}, f.db); pass() {
+		t.Error("the warning stays after the file was deleted in Drive")
+	}
+}
+
+func TestReminderCountsDown(t *testing.T) {
+	dm := &daemon{st: newStatusKeeper(t.TempDir())}
+	dm.remind("R", openIssues{conflicts: []string{"a", "b"}}, false)
+	if _, ok := dm.st.find("conflict:R"); ok {
+		t.Error("a live pass raised a reminder by itself")
+	}
+	dm.remind("R", openIssues{conflicts: []string{"a", "b"}}, true)
+	dm.remind("R", openIssues{conflicts: []string{"b"}}, false)
+	if w, _ := dm.st.find("conflict:R"); !strings.HasPrefix(w.Body, "b. ") {
+		t.Errorf("after one was dealt with: %q", w.Body)
 	}
 }

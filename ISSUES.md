@@ -64,6 +64,7 @@ In this order. Discuss the design with the owner before coding.
 | 20 | The last upload at a stop or shutdown failed when the sign-in needed renewing | fixed; unit-tested, not yet seen live |
 | 21 | Google won't let a file it flags as malware or spam be downloaded | open; the owner decides about the file |
 | 22 | Clicking a notification does nothing | fixed on Linux; open on Windows |
+| 23 | The icon was green while files waited for the owner | fixed; Windows shares the code |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -468,8 +469,8 @@ In this order. Discuss the design with the owner before coding.
 - **Cause:** notifications were sent without any action.
 - **Fix (Linux):** a click, or the notification's button, opens what it is
   about: the files selected in the file manager, the list of held deletes, or
-  the log (`show.go`, `Message.Open`). With several files it shows the first
-  one that is still a problem. Reminders stay on screen after a click.
+  the log (`show.go`, `Message.Open`). With several files it shows all
+  that are still a problem, a tab per folder in KDE. Reminders stay on screen after a click.
   "CloudSync stopped syncing" is shown by the tray, since the sync has exited.
 - **Still open (Windows):** a click on a balloon still does nothing. The tray
   process shows the warnings from `status.json`, which holds only their text.
@@ -478,3 +479,16 @@ In this order. Discuss the design with the owner before coding.
   Windows with `explorer.exe /select,<path>` (it selects one file only) and
   the log file; map paths through `winname`, as names there can be stand-ins.
   Balloons have no buttons.
+
+## 23. The icon was green while files waited for the owner
+
+- **Found:** 2026-12-23, by the owner.
+- **Cause:** the icon followed only the sync's own state. Also, the warning
+  about a file that couldn't be downloaded (#21) was cleared by the first live
+  pass, which doesn't see Drive and so found nothing wrong.
+- **Fix:** the icon is amber and its tooltip says what waits (`waiting`).
+  Failed downloads are remembered (`stuckFile`) and keep their warning until
+  the next start, or until a pass sees that the file was deleted in Drive.
+  Reminders also count down as files are dealt with.
+- **Known limit:** a file replaced in Drive is only fetched, and its warning
+  cleared, at the next start.

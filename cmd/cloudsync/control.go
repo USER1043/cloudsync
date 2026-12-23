@@ -113,17 +113,33 @@ func (dm *daemon) interruptible(ctx context.Context, work func(context.Context))
 	return wctx.Err() != nil && ctx.Err() == nil
 }
 
+// waiting returns the titles of the warnings that need the owner while the
+// sync itself works: conflicts, held deletes and files that can't sync.
+func waiting(st runStatus) []string {
+	var titles []string
+	for _, w := range st.Warnings {
+		switch kind, _, _ := strings.Cut(w.Key, ":"); kind {
+		case "conflict", "renamed", "blocked", "held", "failed":
+			titles = append(titles, w.Title)
+		}
+	}
+	return titles
+}
+
 // trayState is the colour the tray icon should have for the status that
 // `cloudsync run` last wrote, given whether it is still running.
 func trayState(st runStatus, running bool) notify.State {
 	if !running {
-		if st.State == "stopped: needs you" {
+		if st.State == stateNeedsYou {
 			return notify.StateError
 		}
 		return notify.StateStopped
 	}
 	switch st.State {
 	case "in sync":
+		if len(waiting(st)) > 0 {
+			return notify.StateAttention
+		}
 		return notify.StateOK
 	case statePaused:
 		return notify.StatePaused
@@ -139,17 +155,24 @@ func trayState(st runStatus, running bool) notify.State {
 // statusLine is the tray's one-line status, also its tooltip.
 func statusLine(st runStatus, running bool) string {
 	var s string
+	if w := waiting(st); running && st.State == "in sync" && len(w) > 0 {
+		st.Detail = w[0]
+		if len(w) > 1 {
+			st.Detail += fmt.Sprintf(", and %d more", len(w)-1)
+		}
+		st.State = "in sync, but needs you"
+	}
 	switch {
 	case running && st.State != "":
 		s = "CloudSync: " + st.State
 	case running:
 		s = "CloudSync: starting"
-	case st.State == "stopped: needs you":
+	case st.State == stateNeedsYou:
 		s = "CloudSync: stopped, needs you"
 	default:
 		s = "CloudSync: not running"
 	}
-	if st.Detail != "" && (running || st.State == "stopped: needs you") {
+	if st.Detail != "" && (running || st.State == stateNeedsYou) {
 		d := strings.Join(strings.Fields(st.Detail), " ")
 		if r := []rune(d); len(r) > 70 {
 			d = string(r[:69]) + "…"

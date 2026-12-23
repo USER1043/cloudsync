@@ -95,6 +95,17 @@ func (k *statusKeeper) warn(m notify.Message) {
 	k.save()
 }
 
+// find returns the warning under key, if there is one.
+func (k *statusKeeper) find(key string) (warning, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	i := slices.IndexFunc(k.st.Warnings, func(w warning) bool { return w.Key == key })
+	if i < 0 {
+		return warning{}, false
+	}
+	return k.st.Warnings[i], true
+}
+
 // resolve drops the warning under key, once its problem is gone.
 func (k *statusKeeper) resolve(key string) {
 	k.mu.Lock()

@@ -9,7 +9,7 @@ type State int
 const (
 	StateOK        State = iota // in sync
 	StateBusy                   // catching up or uploading
-	StateAttention              // offline, slowed down, retrying
+	StateAttention              // offline, slowed down, retrying, or files wait for the owner
 	StateError                  // failing or needs the owner
 	StatePaused                 // paused by the owner
 	StateStopped                // sync isn't running

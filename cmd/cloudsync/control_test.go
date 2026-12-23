@@ -61,6 +61,27 @@ func TestStatusLine(t *testing.T) {
 	}
 }
 
+func TestIconShowsWhatWaits(t *testing.T) {
+	st := runStatus{State: "in sync", Warnings: []warning{{Key: "offline", Title: "Offline"}, {Key: "stale:R:pc", Title: "Stale"}}}
+	if got := trayState(st, true); got != notify.StateOK {
+		t.Errorf("nothing for the owner to do: state %d", got)
+	}
+	st.Warnings = append(st.Warnings, warning{Key: "conflict:R", Title: "Edited in two places"}, warning{Key: "failed:R", Title: "Failed"})
+	if got := trayState(st, true); got != notify.StateAttention {
+		t.Errorf("a conflict waits: state %d, want attention", got)
+	}
+	if got, want := statusLine(st, true), "CloudSync: in sync, but needs you (Edited in two places, and 1 more)"; got != want {
+		t.Errorf("status line %q, want %q", got, want)
+	}
+	st.State = "uploading"
+	if got := trayState(st, true); got != notify.StateBusy {
+		t.Errorf("while uploading: state %d, want busy", got)
+	}
+	if got := trayState(st, false); got != notify.StateStopped {
+		t.Errorf("not running: state %d, want stopped", got)
+	}
+}
+
 func TestWarningDiff(t *testing.T) {
 	t0 := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
 	a := warning{Key: "offline", At: t0, Title: "Offline"}

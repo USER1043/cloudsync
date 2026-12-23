@@ -53,7 +53,8 @@ type daemon struct {
 	d        *gdrive.Client
 	log      io.Writer
 	w        *watch.Watcher
-	sessions []*session // complete before live passes or shutdown hooks run
+	stuck    map[string][]stuckFile // per root: files that can't be downloaded
+	sessions []*session             // complete before live passes or shutdown hooks run
 
 	guard    *shutdown.Guard    // nil if shutdowns can't be watched
 	stop     context.CancelFunc // ends the daemon, which then flushes
@@ -145,7 +146,7 @@ func runRun(ctx context.Context, args []string) error {
 	defer stop()
 	dm := &daemon{
 		cfg: e.cfg, m: m, d: d, log: newLogWriter(out), w: w,
-		stop: stop, done: make(chan struct{}), stopping: make(chan struct{}, 1), ctl: make(chan ctlOp, 8), listed: map[*session]bool{},
+		stop: stop, done: make(chan struct{}), stopping: make(chan struct{}, 1), ctl: make(chan ctlOp, 8), listed: map[*session]bool{}, stuck: map[string][]stuckFile{},
 		st: newStatusKeeper(dir),
 	}
 	defer close(dm.done)
@@ -299,8 +300,25 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 	}
 
 	key = "failed:" + root
-	if len(res.Failed) == 0 {
+	failed := slices.Clone(res.Failed)
+	for _, s := range dm.stuck[root] {
+		if !slices.ContainsFunc(failed, func(f filter.Issue) bool { return f.Rel == s.Rel }) {
+			failed = append(failed, s.Issue)
+		}
+	}
+	if len(failed) == 0 {
 		dm.resolve(key)
+		return
+	}
+	lines, rels := make([]string, len(failed)), make([]string, len(failed))
+	for i, f := range failed {
+		lines[i], rels[i] = f.Rel+": "+f.Reason, f.Rel
+	}
+	msg := dm.showing(notify.Message{Key: key, Title: "Some files can't be synced", Body: named(lines, "file", root) + "."}, root, 1, each(rels))
+	if len(res.Failed) == 0 { // only files that wait for the next start
+		if w, ok := dm.st.find(key); !ok || w.Body != msg.Body {
+			dm.alert(msg)
+		}
 		return
 	}
 	// When Drive is out of reach every file fails; that is trouble's to
@@ -310,12 +328,7 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 	if ctx.Err() != nil || dm.d.Ping(pctx) != nil {
 		return
 	}
-	lines, rels := make([]string, len(res.Failed)), make([]string, len(res.Failed))
-	for i, f := range res.Failed {
-		lines[i], rels[i] = f.Rel+": "+f.Reason, f.Rel
-	}
-	dm.alert(dm.showing(notify.Message{Key: key, Title: "Some files can't be synced",
-		Body: named(lines, "file", root) + "."}, root, 1, each(rels)))
+	dm.alert(msg)
 }
 
 // namedLimit is how many characters of names a notification may hold.
@@ -477,6 +490,7 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 	}
 	dm.report(root.Name, res, start)
 	// The reminder below covers this run's conflicts along with older ones.
+	dm.stuck[root.Name] = stuckFrom(l.run, res.Failed)
 	rest := *res
 	rest.Conflicted = nil
 	dm.afterSync(ctx, root.Name, &rest, db)
@@ -830,6 +844,7 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 		return false, false, err
 	}
 	dm.watch(s, l.in)
+	dm.recheckStuck(ctx, s.root.Name, dm.d.Stat)
 	// Reminders go as soon as their issue is dealt with. They are shown at
 	// start only, or here if the desktop wasn't ready to show them then.
 	open, err := findOpen(ctx, db, s.root.Name, l.in.scan, s.blocked)

@@ -180,7 +180,7 @@ boot or login), or when you run `cloudsync sync` by hand.
 CloudSync has an icon in the taskbar's hidden icons on Windows (the ^ arrow)
 and in the system tray on Linux (KDE Plasma and most desktops; GNOME needs
 the AppIndicator extension, and the sync works without it). The icon's colour and tooltip show the sync's state (green in sync, blue
-working, amber offline or retrying, red failing or needs you, grey paused or
+working, amber offline, retrying or when files wait for you, red failing or needs you, grey paused or
 stopped). Click it for a menu:
 
 - **Sync now**, and **Pause / Resume syncing**. Pausing stops uploads
@@ -222,8 +222,8 @@ rename the copy to keep both; no command is needed.
 
 On Linux, click a notification (or its button) to see what it is about: the
 files, selected in your file manager, the list of held deletes, or the log.
-With several files it shows the first that still needs you; click again after
-dealing with it. A click never changes anything. (Not on Windows yet.)
+With several files it shows all that still need you (at most 10 folders at a
+time). A click never changes anything. (Not on Windows yet.)
 
 Otherwise the same message isn't repeated within an hour, and warnings
 disappear once their problem is gone. `cloudsync status` lists recent ones.

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"syscall"
 
 	"google.golang.org/api/googleapi"
@@ -120,6 +121,9 @@ func describe(err error) string {
 		return fmt.Sprintf("the folder %s doesn't exist. If you moved or renamed it, change its path in config.toml "+
 			"(`path` under its root) and restart CloudSync; if it's on a drive that isn't connected, connect it. "+
 			"Nothing is deleted meanwhile", rm.Root)
+	}
+	if errors.As(err, &ge) && slices.ContainsFunc(ge.Errors, func(e googleapi.ErrorItem) bool { return e.Reason == "cannotDownloadAbusiveFile" }) {
+		return "Google blocks it as malware or spam. Delete or replace it in Drive"
 	}
 	switch classify(err) {
 	case kindRoot:

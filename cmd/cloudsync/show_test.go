@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,8 +12,7 @@ import (
 	"github.com/USER1043/cloudsync/internal/notify"
 )
 
-// A click shows the first problem that is still there, so the owner can work
-// through a list.
+// A click shows every problem that is still there.
 func TestToShow(t *testing.T) {
 	f := newLiveFixture(t)
 	const c1, c2 = "D/a (conflict Linux 2026-10-27 1432).txt", "b (conflict Linux 2026-10-27 1432).txt"
@@ -37,7 +37,7 @@ func TestToShow(t *testing.T) {
 			t.Errorf("%s: %q, want %q", when, got, want)
 		}
 	}
-	check("two conflicts", 2, groups, "D/a.txt", c1)
+	check("two conflicts", 2, groups, "D/a.txt", c1, "b.txt", c2)
 	os.Remove(filepath.Join(f.local, c1))
 	check("one decided", 2, groups, "b.txt", c2)
 	os.Remove(filepath.Join(f.local, "b.txt"))
@@ -45,6 +45,14 @@ func TestToShow(t *testing.T) {
 	check("not on this computer", 1, each([]string{"D/gone.pdf"}), "D")
 	check("nor its folder", 1, each([]string{"X/Y/gone.pdf"}), "")
 	check("nothing", 1, nil, "")
+
+	var many []string
+	for i := range maxShown + 3 {
+		rel := fmt.Sprintf("many/%02d/f.txt", i)
+		f.write(rel, "x", f.old)
+		many = append(many, rel)
+	}
+	check("many folders", 1, each(many), slices.Clone(many[:maxShown])...)
 }
 
 func TestMessagesCanBeClicked(t *testing.T) {
