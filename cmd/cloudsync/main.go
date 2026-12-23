@@ -46,8 +46,8 @@ Commands:
             the folder or log, and exit. It starts at login. Use start to
             run it.
   window    Open the CloudSync window: what needs you, with buttons to sort
-            it out, and what synced recently (Linux). Clicking the tray icon
-            does the same.
+            it out, and what synced recently. Clicking the tray icon does
+            the same.
   status    Show whether run is going, when Drive was last checked, what is
             waiting to upload, held deletes and recent warnings
   start     Keep CloudSync running in the background from now on: installs

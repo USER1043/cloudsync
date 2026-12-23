@@ -18,7 +18,8 @@ In this order. Discuss the design with the owner before coding.
    terminal (see #9).
 2. **Check by eye on Windows,** since these can't be tested from a script:
    - the tray icon: its menu (every item), colours and tooltip (#14), and
-     its notifications;
+     its notifications, including a click on one (#22);
+   - the CloudSync window with the real sync: a conflict made on purpose (#24);
    - the shutdown screen ("CloudSync is preventing shutdown") with an
      upload in progress, and "shut down anyway";
    - that CloudSync starts after signing out and in again.
@@ -32,8 +33,9 @@ In this order. Discuss the design with the owner before coding.
    Linux tarball with `installer/install.sh`, both a fresh install and
    one over a running CloudSync (it should run `update`).
 5. **Kept folders listed in every plan** (#12).
-6. **Install the build with rename detection (#6), start-up reminders (#17)
-   and the Linux tray icon** on both systems. All three passed live tests
+6. **Install the build with rename detection (#6), start-up reminders (#17),
+   the CloudSync window (#24) and the Linux tray icon** on both systems (done
+   on Windows 2026-12-23). All three passed live tests
    on Fedora against `CloudSync-Test`; the tray code Windows shares
    (`tray.go`) was only compiled there, so try its whole menu.
 7. **`client_secret.json` permissions** (#4).
@@ -63,13 +65,14 @@ In this order. Discuss the design with the owner before coding.
 | 19 | Start-up took 2 to 3 minutes | fixed; measured on Fedora |
 | 20 | The last upload at a stop or shutdown failed when the sign-in needed renewing | fixed; unit-tested, not yet seen live |
 | 21 | Google won't let a file it flags as malware or spam be downloaded | open; the owner decides about the file |
-| 22 | Clicking a notification does nothing | fixed on Linux; open on Windows |
+| 22 | Clicking a notification does nothing | fixed; the click itself not yet seen on Windows |
 | 23 | The icon was green while files waited for the owner | fixed; Windows shares the code |
-| 24 | The CloudSync window and choosing a version from a notification are Linux only | open |
+| 24 | The CloudSync window and choosing a version from a notification are Linux only | fixed; tried on Windows with a scratch folder |
 | 25 | An edit here to a file that was replaced in Drive uploaded a second file of the same name | fixed; tested with the fake Drive |
 | 26 | A download that failed at the start is forgotten by `status` seconds later | fixed with #23 |
 | 27 | Tray menu items were not greyed out when they could do nothing | fixed; not yet seen on Windows |
 | 28 | `status` says a file is waiting to upload, but the running sync leaves it for the next full sync | fixed for failed downloads; otherwise open |
+| 29 | Hovering over the Windows tray icon showed nothing | fixed; confirmed by the owner |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -477,13 +480,13 @@ In this order. Discuss the design with the owner before coding.
   the log (`show.go`, `Message.Open`). With several files it shows all
   that are still a problem, a tab per folder in KDE. Reminders stay on screen after a click.
   "CloudSync stopped syncing" is shown by the tray, since the sync has exited.
-- **Still open (Windows):** a click on a balloon still does nothing. The tray
-  process shows the warnings from `status.json`, which holds only their text.
-  To do: keep what to open (kind, root, paths) in `status.json`; handle
-  `NIN_BALLOONUSERCLICK` in `notify_windows.go`; implement `show_other.go` for
-  Windows with `explorer.exe /select,<path>` (it selects one file only) and
-  the log file; map paths through `winname`, as names there can be stand-ins.
-  Balloons have no buttons.
+- **Fix (Windows):** the warning in `status.json` says what it is about
+  (`subject`), and the tray opens that: Explorer with the files selected, the
+  list, or the log. Windows reports a click without saying which notification it
+  was on, so while several are live a click opens the CloudSync window.
+- **Checked on Windows** with a scratch folder, by sending the icon the message
+  Windows sends for a click. **To check by eye:** a real click, also on an older
+  notification in the notification centre.
 
 ## 23. The icon was green while files waited for the owner
 
@@ -502,12 +505,18 @@ In this order. Discuss the design with the owner before coding.
 
 - **Built for Linux 2026-12-23:** a window from the tray icon, and buttons on
   the notification for a new conflict. Windows keeps the menu and reminders.
-- **To do on Windows:** show `internal/window/page.html` with WebView2
-  (`window_other.go` lists what is needed; the page already posts to
-  `chrome.webview`); open it on a left click on the icon; carry choices to
-  `run` (Linux uses the session bus, `Decide`); map paths through `winname` in
-  `decide.go`. Balloons can't have buttons, so a new conflict should open the
-  window or say to click the icon. Goes together with #22.
+- **Built for Windows 2026-12-23:** the same page in WebView2, opened by a left
+  click on the icon. Choices go to `run` through a named pipe. A new conflict's
+  notification says "Click to choose" and opens the window. Files with stand-in
+  names are found through `folder.go`; before, these places used the true name.
+- **Found on the way:** `go-webview2` v1.0.23 passes the address of the display
+  scale instead of its value, so `window_windows.go` makes that call itself; and
+  a page whose window was hidden at the start stays blank until `Show`.
+- **Checked on Windows** with a scratch folder and a stand-in for the sync:
+  keeping one version, keeping both, pause, show in folder, a second window, and
+  `stop` closing it. **Not yet checked:** with the real sync and Drive.
+- **Known limit:** "Keep both" for a file with a stand-in name gives the copy a
+  name with the lookalike characters, in Drive too.
 
 ## 25. An edit to a file replaced in Drive made a duplicate
 
@@ -572,3 +581,10 @@ In this order. Discuss the design with the owner before coding.
 - **Workaround:** `cloudsync sync`, or the next start.
 - **Possible fix:** share the list with `status` and say "needs a full sync",
   or look the path up in Drive before skipping it. Decide with the owner.
+
+## 29. Hovering over the Windows tray icon showed nothing
+
+- **Found:** 2026-12-23, by the owner.
+- **Cause:** the tooltip ("CloudSync: in sync") was set, but Windows hides it
+  for an icon that uses notify version 4 unless `NIF_SHOWTIP` is given too.
+- **Fix:** every change to the icon now passes that flag.

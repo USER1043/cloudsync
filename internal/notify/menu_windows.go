@@ -92,7 +92,7 @@ func (t *tray) iconFor(st State) uintptr {
 	if size == 0 {
 		size = 16
 	}
-	bits := iconBits(st, int(size))
+	bits := IconBits(st, int(size))
 	h, _, _ := procCreateIconFromResourceEx.Call(uintptr(unsafe.Pointer(&bits[0])), uintptr(len(bits)),
 		1, 0x00030000, size, size, 0)
 	if h == 0 {

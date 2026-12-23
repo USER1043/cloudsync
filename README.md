@@ -181,7 +181,7 @@ CloudSync has an icon in the taskbar's hidden icons on Windows (the ^ arrow)
 and in the system tray on Linux (KDE Plasma and most desktops; GNOME needs
 the AppIndicator extension, and the sync works without it). The icon's colour and tooltip show the sync's state (green in sync, blue
 working, amber offline, retrying or when files wait for you, red failing or needs you, grey paused or
-stopped). Click it for a menu:
+stopped). Click it for the CloudSync window (see below), or right-click it for a menu:
 
 - **Sync now**, and **Pause / Resume syncing**. Sync now is only available
   when there is something to do: changes about to upload, a retry waiting out
@@ -199,7 +199,7 @@ stopped). Click it for a menu:
   `cloudsync start`, or on Windows use the *CloudSync* Start Menu entry, to
   bring it back.
 
-### The CloudSync window (Linux)
+### The CloudSync window
 
 Click the cloud in the tray (or choose *Open CloudSync* in its menu) for a
 small window with what needs you and what synced recently. A file edited in
@@ -207,8 +207,9 @@ two places can be sorted out there: keep this laptop's version, keep Google
 Drive's, or keep both. The version you don't keep goes to the trash. If a
 file changed after you were asked, nothing is done and you are asked again.
 
-The window needs WebKitGTK 4.1 (`webkit2gtk4.1` on Fedora, where it is
-usually installed already). Without it, clicking the cloud shows the menu.
+On Windows the window uses WebView2, which Windows 11 has built in. On Linux it
+needs WebKitGTK 4.1 (`webkit2gtk4.1` on Fedora, where it is usually installed
+already). Without it, clicking the cloud shows the menu.
 
 ### Notifications
 
@@ -231,8 +232,9 @@ only for:
 - no connection to Google Drive for 30 minutes, or Google's servers failing
   for 10 minutes (with a link to Google's status page; not your setup).
 
-On Linux, a file just found to be edited in two places gets a notification of
-its own, with buttons to keep this laptop's version, Google Drive's, or both.
+A file just found to be edited in two places gets a notification of its own. On
+Linux it has buttons to keep this laptop's version, Google Drive's, or both; on
+Windows, click it to choose in the CloudSync window.
 Unanswered, it becomes an ordinary reminder.
 
 Whatever needs a decision from you is shown again every time CloudSync
@@ -240,10 +242,12 @@ starts, until you've made it. For a file edited in two places, compare it
 with its `(conflict ...)` copy, then delete the one you don't want, or
 rename the copy to keep both; no command is needed.
 
-On Linux, click a notification (or its button) to see what it is about: the
+Click a notification (or, on Linux, its button) to see what it is about: the
 files, selected in your file manager, the CloudSync window, the list of held deletes, or the log.
 With several files it shows all that still need you (at most 10 folders at a
-time). A click never changes anything. (Not on Windows yet.)
+time). A click never changes anything. Windows doesn't tell CloudSync which
+notification was clicked, so while there are several, a click opens the CloudSync
+window, which lists them all.
 
 Otherwise the same message isn't repeated within an hour, and warnings
 disappear once their problem is gone. `cloudsync status` lists recent ones.

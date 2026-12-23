@@ -158,8 +158,10 @@ func runRun(ctx context.Context, args []string) error {
 	if p, err := place(); err == nil {
 		// `cloudsync stop` and `update` on Windows; Linux uses SIGTERM.
 		watchStopRequests(ctx, p, stop)
-		// The tray's Sync now, Pause and Resume.
-		watchControl(ctx, p, dm.control, dm.decide)
+		// The tray's Sync now, Pause and Resume, and the window's choices.
+		if err := watchControl(ctx, p, dm.control, dm.decide); err != nil {
+			dm.logf("Can't take requests from the tray icon and the window: %v", err)
+		}
 	}
 	// On Windows the tray process shows the notifications, from the
 	// warnings kept in the status file.
@@ -195,7 +197,7 @@ func runRun(ctx context.Context, args []string) error {
 			msg += ", then `cloudsync start`"
 		}
 		dm.st.set(stateNeedsYou, msg)
-		stopped := notify.Message{Key: stoppedKey, Title: "CloudSync stopped syncing", Body: msg, Critical: true}
+		stopped := dm.showingLog(notify.Message{Key: stoppedKey, Title: "CloudSync stopped syncing", Body: msg, Critical: true})
 		if p, perr := place(); perr == nil && canShow && hasTray && trayIsRunning(p.stateDir) {
 			dm.st.warn(stopped) // the tray shows it, and is still there for a click
 		} else {
@@ -297,7 +299,7 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 	if c := res.Conflicted; len(c) > 0 && !dm.ask(root, c) {
 		body := named(c, "file", root) + ". Your version is the \"(conflict ...)\" copy; delete the one you don't want."
 		groups := make([][]string, len(c))
-		if local, err := dm.localPath(root); err == nil {
+		if local, err := dm.folder(root); err == nil {
 			for i, rel := range c {
 				groups[i] = withCopies(local, rel)
 			}
@@ -869,7 +871,7 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 		return false, false, err
 	}
 	dm.watch(s, l.in)
-	for _, rel := range dm.recheckStuck(ctx, db, s.root.Name, s.local, dm.d.Stat) {
+	for _, rel := range dm.recheckStuck(ctx, db, s.root.Name, folder{s.local, l.in.names}, dm.d.Stat) {
 		// The next pass records it, or uploads what is here now.
 		if s.unsynced[rel] {
 			delete(s.unsynced, rel)
@@ -918,7 +920,7 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 		return false, false, err
 	}
 	dm.report(s.root.Name, res, start)
-	dm.recheckStuck(ctx, db, s.root.Name, s.local, dm.d.Stat) // this may have settled some
+	dm.recheckStuck(ctx, db, s.root.Name, folder{s.local, l.in.names}, dm.d.Stat) // this may have settled some
 	dm.afterSync(ctx, s.root.Name, res, db)
 	if len(l.hold) > 0 {
 		files := 0

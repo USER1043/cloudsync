@@ -34,13 +34,12 @@ Replace this section when it changes; don't add to it.
   guard, `cloudsync run`, shutdown handling, notifications, `status`, and
   `start`/`stop`/`update`.
 - **Fedora:** in sync and running in the background from login.
-- **Windows:** in sync with Drive, in Fedora's layout. Not yet running in
-  the background. The background side is a tray icon process (`cloudsync
-  tray`) that manages the sync; built and smoke-tested, not yet checked by eye.
-- Rename detection, start-up reminders, the Linux tray icon and instant pause
-  are installed on Fedora, not yet on Windows.
-- The CloudSync window (left click on the tray icon) is built for Fedora only;
-  Windows is `ISSUES.md` #22 and #24.
+- **Windows:** in sync with Drive, in Fedora's layout, and running in the
+  background from login through the tray icon process (`cloudsync tray`). The
+  menu, notifications and shutdown screen are not yet checked by eye.
+- Both run a build with rename detection, start-up reminders and instant
+  pause. The CloudSync window and clickable notifications are built for both,
+  and installed on Windows.
 - What comes next is listed in `ISSUES.md` under "Next steps".
 
 ## Build and test

@@ -36,12 +36,16 @@ type Message struct {
 
 	// Open is called when the owner clicks the notification or its button,
 	// which is labelled Action. The token, which may be empty, lets the
-	// program it opens come to the front. Linux only so far.
+	// program it opens come to the front. Windows shows no button.
 	Action string
 	Open   func(token string)
 
+	// Subject says what Open opens, for a caller that has another process
+	// show the message. Not used here.
+	Subject any
+
 	// Buttons replace the one that Action labels; Open is then only for a
-	// click on the notification itself.
+	// click on the notification itself. Windows shows none.
 	Buttons []Button
 }
 

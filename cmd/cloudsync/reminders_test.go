@@ -147,12 +147,12 @@ func TestStuckDownloadKeepsWarning(t *testing.T) {
 	if !pass() || !pass() {
 		t.Error("the warning went away although the file is still blocked")
 	}
-	dm.recheckStuck(f.ctx, f.db, "R", f.local, answer(gdrive.File{}, errors.New("offline")))
-	dm.recheckStuck(f.ctx, f.db, "R", f.local, answer(gdrive.File{ID: "id1"}, nil))
+	dm.recheckStuck(f.ctx, f.db, "R", folder{dir: f.local}, answer(gdrive.File{}, errors.New("offline")))
+	dm.recheckStuck(f.ctx, f.db, "R", folder{dir: f.local}, answer(gdrive.File{ID: "id1"}, nil))
 	if !pass() {
 		t.Error("the warning went away without the file being gone")
 	}
-	if free := dm.recheckStuck(f.ctx, f.db, "R", f.local, answer(gdrive.File{Trashed: true}, nil)); !slices.Equal(free, []string{"bad.pdf"}) {
+	if free := dm.recheckStuck(f.ctx, f.db, "R", folder{dir: f.local}, answer(gdrive.File{Trashed: true}, nil)); !slices.Equal(free, []string{"bad.pdf"}) {
 		t.Errorf("free = %q: a fresh copy put here would not be uploaded", free)
 	}
 	if dm.afterSync(f.ctx, "R", &engine.Result{}, f.db); pass() {
@@ -181,7 +181,7 @@ func TestStuckFilePutInPlace(t *testing.T) {
 		return gdrive.File{ID: "id1", Size: 5, MD5: sum}, nil
 	}
 	dm := &daemon{stuck: map[string][]stuckFile{"R": {{filter.Issue{Rel: "bad.pdf"}, "id1"}}}}
-	check := func() []string { return dm.recheckStuck(f.ctx, f.db, "R", f.local, stat) }
+	check := func() []string { return dm.recheckStuck(f.ctx, f.db, "R", folder{dir: f.local}, stat) }
 	if got := check(); len(got) != 0 {
 		t.Errorf("not there yet: placed %q", got)
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -56,10 +55,10 @@ type recent struct {
 }
 
 // versionsOf looks at the files rels in local, leaving out missing ones.
-func versionsOf(local string, rels []string) []fileVersion {
+func versionsOf(local folder, rels []string) []fileVersion {
 	var out []fileVersion
 	for _, rel := range rels {
-		fi, err := os.Lstat(filepath.Join(local, filepath.FromSlash(rel)))
+		fi, err := os.Lstat(local.abs(rel))
 		if err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
@@ -74,6 +73,10 @@ func versionsOf(local string, rels []string) []fileVersion {
 	return out
 }
 
+// trashFile moves a file to the trash; tests on Windows replace it, as they
+// can't have a Recycle Bin of their own.
+var trashFile = trash.Move
+
 // errChanged: the files aren't what the owner was shown.
 var errChanged = errors.New("these files have changed since you were asked; look at them again and choose once more")
 
@@ -84,8 +87,7 @@ var errChanged = errors.New("these files have changed since you were asked; look
 //
 // It works on the files as the owner would in the file manager, so the sync
 // picks it up like any other change.
-func choose(local, original string, seen []fileVersion, keep string) error {
-	abs := func(rel string) string { return filepath.Join(local, filepath.FromSlash(rel)) }
+func choose(local folder, original string, seen []fileVersion, keep string) error {
 	rels := make([]string, len(seen))
 	for i, v := range seen {
 		rels[i] = v.Rel
@@ -105,7 +107,7 @@ func choose(local, original string, seen []fileVersion, keep string) error {
 			if !ok {
 				continue
 			}
-			if err := renameNew(abs(v.Rel), abs(freeName(local, original, from))); err != nil {
+			if err := renameNew(local.abs(v.Rel), local.absNew(freeName(local, original, from))); err != nil {
 				return err
 			}
 		}
@@ -113,24 +115,24 @@ func choose(local, original string, seen []fileVersion, keep string) error {
 	}
 	for _, rel := range rels {
 		if rel != keep {
-			if err := trash.Move(abs(rel)); err != nil {
+			if err := trashFile(local.abs(rel)); err != nil {
 				return fmt.Errorf("moving %s to %s: %w", rel, trashName(), err)
 			}
 		}
 	}
 	if _, isCopy := engine.ConflictLabel(keep); isCopy {
-		return renameNew(abs(keep), abs(original))
+		return renameNew(local.abs(keep), local.absNew(original))
 	}
 	return nil
 }
 
 // freeName returns an unused name like "notes (from Linux).docx".
-func freeName(local, rel, from string) string {
+func freeName(local folder, rel, from string) string {
 	ext := path.Ext(rel)
 	base := strings.TrimSuffix(rel, ext) + " (from " + from + ")"
 	name := base + ext
 	for i := 2; ; i++ {
-		if _, err := os.Lstat(filepath.Join(local, filepath.FromSlash(name))); err != nil {
+		if _, err := os.Lstat(local.absNew(name)); err != nil {
 			return name
 		}
 		name = fmt.Sprintf("%s %d%s", base, i, ext)
@@ -152,7 +154,7 @@ type decider func(kind, root, rel, keep string, seen []fileVersion) error
 func (dm *daemon) decide(kind, root, rel, keep string, seen []fileVersion) error {
 	dm.decideMu.Lock()
 	defer dm.decideMu.Unlock()
-	local, err := dm.localPath(root)
+	local, err := dm.folder(root)
 	if err != nil {
 		return err
 	}
@@ -202,8 +204,8 @@ func askKey(root, rel string) string { return "ask:" + root + ":" + rel }
 // ask puts the question for conflicts that were just found, one notification
 // each, with the choices as buttons. It reports whether it did.
 func (dm *daemon) ask(root string, conflicts []string) bool {
-	local, err := dm.localPath(root)
-	if err != nil || !canShow || len(conflicts) == 0 || len(conflicts) > maxAsked {
+	local, err := dm.folder(root)
+	if err != nil || !canAsk() || len(conflicts) == 0 || len(conflicts) > maxAsked {
 		return false
 	}
 	for _, rel := range conflicts {
@@ -212,7 +214,7 @@ func (dm *daemon) ask(root string, conflicts []string) bool {
 	return true
 }
 
-func (dm *daemon) askOne(root, local, rel string) {
+func (dm *daemon) askOne(root string, local folder, rel string) {
 	vs := versionsOf(local, withCopies(local, rel))
 	if len(vs) < 2 {
 		return
@@ -237,23 +239,16 @@ func (dm *daemon) askOne(root, local, rel string) {
 		lines[len(vs)-1-i] = fmt.Sprintf("%s: %s, %s", v.Label, v.ModTime.Local().Format("2 Jan 15:04"), humanBytes(v.Size))
 	}
 	m.Body = strings.Join(lines, "\n")
-	if len(vs) == 2 { // more don't fit on buttons; the window shows them all
+	if !hasButtons {
+		m.Body += "\nClick to choose."
+	} else if len(vs) == 2 { // more don't fit on buttons; the window shows them all
 		for i := len(vs) - 1; i >= 0; i-- { // this computer's first
 			m.Buttons = append(m.Buttons, notify.Button{Label: "Keep " + vs[i].Label + "'s", Do: pick(vs[i].Rel)})
 		}
 		m.Buttons[0].Label = strings.Replace(m.Buttons[0].Label, "This laptop", "this laptop", 1)
 		m.Buttons = append(m.Buttons, notify.Button{Label: "Keep both", Do: pick("")})
 	}
-	m.Action = "Show"
-	m.Open = func(token string) {
-		if err := openWindow(token); err != nil {
-			dm.logf("Couldn't open the CloudSync window: %v", err)
-			if err := showFiles(toShow(local, 2, [][]string{withCopies(local, rel)}), token); err != nil {
-				dm.logf("Couldn't show the files of a notification: %v", err)
-			}
-		}
-	}
-	dm.alert(m)
+	dm.alert(about(m, subject{aboutChoice, root, 2, [][]string{withCopies(local, rel)}}, dm.cfg.Roots, dm.logf))
 }
 
 // isAsked reports whether rel's question is still open.
@@ -293,7 +288,7 @@ func (dm *daemon) settleAsked(root string, open []string) {
 
 // noteIssues records root's open issues for the window.
 func (dm *daemon) noteIssues(root string, o openIssues) {
-	local, err := dm.localPath(root)
+	local, err := dm.folder(root)
 	if err != nil {
 		return
 	}

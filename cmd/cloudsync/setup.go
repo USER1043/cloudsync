@@ -186,11 +186,11 @@ func waitRunning(p placement) bool {
 	return runIsRunning(p.stateDir)
 }
 
-// waitStopped waits until no `cloudsync run` (nor tray) holds
-// its lock.
+// waitStopped waits until no `cloudsync run` (nor tray or, on Windows, window)
+// holds its lock.
 func waitStopped(p placement, limit time.Duration) bool {
 	deadline := time.Now().Add(limit)
-	for anythingRunning(p) {
+	for anythingRunning(p) || windowIsOpen(p) {
 		if time.Now().After(deadline) {
 			return false
 		}
@@ -300,7 +300,7 @@ func runStart(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(w, "It's running now.\nCheck on it any time:  cloudsync status\nSee its log:           %s\n", svc.logHint())
 	if hasTray {
-		fmt.Fprintf(w, "Its icon is %s: click it for the menu.\n", trayHint)
+		fmt.Fprintf(w, "Its icon is %s: click it to open CloudSync, right-click for the menu.\n", trayHint)
 	}
 	return nil
 }

@@ -13,6 +13,11 @@ import (
 // canShow: a click on a notification can open things here.
 const canShow = true
 
+// hasButtons: notifications have buttons, so a choice can be made on one.
+const hasButtons = true
+
+func canAsk() bool { return true }
+
 // showFiles opens the folder of paths with them selected, in the desktop's
 // file manager. token lets its window come to the front.
 func showFiles(paths []string, token string) error {

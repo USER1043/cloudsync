@@ -54,7 +54,7 @@ type Snapshot struct {
 type Controls struct {
 	Snapshot func() Snapshot
 
-	OpenWindow      func(token string) // also a left click on the icon (Linux)
+	OpenWindow      func(token string) // also a left click on the icon
 	SyncNow         func()
 	Pause, Resume   func()
 	StartSync       func()

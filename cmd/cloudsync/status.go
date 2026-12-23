@@ -59,6 +59,8 @@ type warning struct {
 	// Critical is the notification's flag, kept so the tray (a separate
 	// process on Windows) can show it the same way.
 	Critical bool `json:"critical,omitempty"`
+
+	About *subject `json:"about,omitempty"` // what a click on it opens
 }
 
 // statusKeeper writes runStatus to disk whenever it changes.
@@ -159,7 +161,8 @@ func (k *statusKeeper) warn(m notify.Message) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.st.Warnings = slices.DeleteFunc(k.st.Warnings, func(w warning) bool { return w.Key == m.Key })
-	k.st.Warnings = slices.Insert(k.st.Warnings, 0, warning{At: time.Now(), Key: m.Key, Title: m.Title, Body: m.Body, Critical: m.Critical})
+	s, _ := m.Subject.(*subject)
+	k.st.Warnings = slices.Insert(k.st.Warnings, 0, warning{At: time.Now(), Key: m.Key, Title: m.Title, Body: m.Body, Critical: m.Critical, About: s})
 	if len(k.st.Warnings) > maxWarnings {
 		k.st.Warnings = k.st.Warnings[:maxWarnings]
 	}

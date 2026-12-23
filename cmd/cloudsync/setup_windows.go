@@ -182,7 +182,8 @@ func (s *startupEntry) launch() error {
 // Events the background processes wait on, by name: a command line or the
 // tray sets one to ask for something. Stop makes `cloudsync run` upload its
 // last changes and exit; the others are the tray's Sync now, Pause and
-// Resume; trayexit closes the tray.
+// Resume; trayexit closes the tray; window brings the CloudSync window to the
+// front and windowexit closes it.
 func stopEventName(p placement) string { return controlEventName(p, "stop") }
 
 func controlEventName(p placement, what string) string { return `Local\` + p.name + "-" + what }
@@ -208,9 +209,11 @@ func setEvent(name string) error {
 // haltRun asks the sync to upload its last changes and exit; the tray stays.
 func (s *startupEntry) haltRun() error { return setEvent(stopEventName(s.p)) }
 
-// halt stops the sync and the tray.
+// halt stops the sync, the tray and the window, which all hold the program
+// file.
 func (s *startupEntry) halt() error {
-	return errors.Join(s.haltRun(), setEvent(controlEventName(s.p, "trayexit")))
+	return errors.Join(s.haltRun(), setEvent(controlEventName(s.p, "trayexit")),
+		setEvent(controlEventName(s.p, "windowexit")))
 }
 
 func (s *startupEntry) logHint() string { return filepath.Join(s.p.stateDir, logFileName) }
@@ -244,11 +247,13 @@ func watchEvent(ctx context.Context, name string, manual bool, fn func()) {
 	}()
 }
 
-// watchControl turns the tray's requests into ops for the live loop.
-func watchControl(ctx context.Context, p placement, send func(ctlOp), _ decider) {
+// watchControl turns the tray's requests into ops for the live loop, and
+// the window's choices into calls of decide.
+func watchControl(ctx context.Context, p placement, send func(ctlOp), decide decider) error {
 	for what, op := range map[string]ctlOp{"syncnow": ctlSyncNow, "pause": ctlPause, "resume": ctlResume} {
 		watchEvent(ctx, controlEventName(p, what), false, func() { send(op) })
 	}
+	return serveDecide(ctx, p, decide)
 }
 
 // watchStopRequests calls stop when `cloudsync stop` or `update` sets this

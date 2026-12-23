@@ -36,4 +36,4 @@ const (
 	trayHint = ""
 )
 
-func watchControl(context.Context, placement, func(ctlOp), decider) {}
+func watchControl(context.Context, placement, func(ctlOp), decider) error { return nil }

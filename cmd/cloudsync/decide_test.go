@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,20 +13,29 @@ import (
 
 	"github.com/USER1043/cloudsync/internal/config"
 	"github.com/USER1043/cloudsync/internal/reconcile"
+	"github.com/USER1043/cloudsync/internal/trash"
 )
 
-const copyRel = "D/r (conflict " + "Linux" + " 2026-10-27 1432).docx"
+var copyRel = "D/r (conflict " + osLabel() + " 2026-10-27 1432).docx"
 
 // conflictFixture has one conflict, D/r.docx, known to a daemon, and a trash
 // of its own.
 func conflictFixture(t *testing.T) (*liveFixture, *daemon, func() string) {
-	if osLabel() != "Linux" {
-		t.Skip("choices are made on Linux only so far")
-	}
 	f := newLiveFixture(t)
+	t.Setenv("CLOUDSYNC_STATE_DIR", t.TempDir()) // never the real stand-in names
 	// The trash and the files are on one disk, as for real.
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
+	if osLabel() == "Windows" {
+		trashFile = func(path string) error {
+			dir := filepath.Join(data, "Trash", "files")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+			return os.Rename(path, filepath.Join(dir, filepath.Base(path)))
+		}
+		t.Cleanup(func() { trashFile = trash.Move })
+	}
 	f.write("D/r.docx", "drive", f.old)
 	f.write(copyRel, "laptop's", f.old.Add(time.Minute))
 	dm := &daemon{log: io.Discard, st: newStatusKeeper(t.TempDir()), cfg: config.Config{Roots: []config.Root{{Name: "R", Path: f.local}}}}
@@ -38,6 +48,7 @@ func conflictFixture(t *testing.T) (*liveFixture, *daemon, func() string) {
 				if err == nil && !d.IsDir() {
 					b, _ := os.ReadFile(p)
 					rel, _ := filepath.Rel(dir, p)
+					rel = filepath.ToSlash(rel)
 					if dir != f.local {
 						rel = "trash:" + rel
 					}
@@ -54,9 +65,9 @@ func conflictFixture(t *testing.T) (*liveFixture, *daemon, func() string) {
 
 func TestDecide(t *testing.T) {
 	for _, c := range []struct{ name, keep, want string }{
-		{"drive's", "D/r.docx", "D/r.docx=drive; trash:r (conflict Linux 2026-10-27 1432).docx=laptop's"},
+		{"drive's", "D/r.docx", "D/r.docx=drive; trash:" + path.Base(copyRel) + "=laptop's"},
 		{"laptop's", copyRel, "D/r.docx=laptop's; trash:r.docx=drive"},
-		{"both", "", "D/r (from Linux).docx=laptop's; D/r.docx=drive"},
+		{"both", "", "D/r (from " + osLabel() + ").docx=laptop's; D/r.docx=drive"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, dm, state := conflictFixture(t)
@@ -83,7 +94,7 @@ func TestDecide(t *testing.T) {
 
 // Files that aren't as the owner saw them are left alone.
 func TestDecideChanged(t *testing.T) {
-	const drive, laptop = "D/r.docx", copyRel
+	drive, laptop := "D/r.docx", copyRel
 	for name, change := range map[string]func(f *liveFixture){
 		"edited":       func(f *liveFixture) { f.write(drive, "drive, edited", time.Now()) },
 		"copy edited":  func(f *liveFixture) { f.write(laptop, "laptop'S", time.Now()) },
@@ -107,7 +118,7 @@ func TestDecideChanged(t *testing.T) {
 	f, dm, state := conflictFixture(t)
 	f.write("x.txt", "x", f.old)
 	before := state()
-	vs := versionsOf(f.local, []string{drive, "x.txt"})
+	vs := versionsOf(folder{dir: f.local}, []string{drive, "x.txt"})
 	for _, rel := range []string{drive, "x.txt", "../x.txt"} {
 		if err := dm.decide(issueConflict, "R", rel, drive, vs); err == nil || state() != before {
 			t.Errorf("decide(%q) with other files: err %v, files %s", rel, err, state())
@@ -117,13 +128,13 @@ func TestDecideChanged(t *testing.T) {
 
 func TestKeepAllOfThree(t *testing.T) {
 	f, dm, state := conflictFixture(t)
-	f.write("D/r (conflict Linux 2026-10-28 0900).docx", "third", f.old)
+	f.write("D/r (conflict "+osLabel()+" 2026-10-28 0900).docx", "third", f.old)
 	dm.remind("R", f.open(), false)
 	i, _ := dm.st.issue("conflict:R", "D/r.docx")
 	if err := dm.decide(issueConflict, "R", "D/r.docx", "", i.Versions); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := state(), "D/r (from Linux) 2.docx=third; D/r (from Linux).docx=laptop's; D/r.docx=drive"; got != want {
+	if got, want := state(), "D/r (from "+osLabel()+") 2.docx=third; D/r (from "+osLabel()+").docx=laptop's; D/r.docx=drive"; got != want {
 		t.Errorf("files: %s\nwant   %s", got, want)
 	}
 }
@@ -152,6 +163,9 @@ func TestDecideRenamed(t *testing.T) {
 
 // A new conflict has a question of its own and isn't in the reminder too.
 func TestAsk(t *testing.T) {
+	if !canAsk() {
+		t.Skip("no window here to choose in")
+	}
 	f, dm, _ := conflictFixture(t)
 	dm.resolve("conflict:R")
 	if !dm.ask("R", []string{"D/r.docx"}) {

@@ -29,6 +29,9 @@ func openWindow(token string) error {
 	return launchApp(token, exe, "window")
 }
 
+// windowIsOpen is for Windows, where an open window holds the program file.
+func windowIsOpen(placement) bool { return false }
+
 func activationToken() string { return os.Getenv("XDG_ACTIVATION_TOKEN") }
 
 type windowMethods struct{ present chan<- string }
@@ -44,7 +47,7 @@ func (m windowMethods) Present(token string) *dbus.Error {
 
 // onlyWindow claims the window's name on the session bus, until ctx is done.
 // If another window has it, that one is brought to the front instead.
-func onlyWindow(ctx context.Context, p placement, token string, present chan<- string) (first bool, err error) {
+func onlyWindow(ctx context.Context, p placement, token string, present chan<- string, _ func()) (first bool, err error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return false, err

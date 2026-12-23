@@ -171,10 +171,10 @@ func iconImage(st State, size int) *image.NRGBA {
 	return img
 }
 
-// iconBits returns the icon for st as an icon image resource (a bitmap
+// IconBits returns the icon for st as an icon image resource (a bitmap
 // header, 32-bit colour rows from the bottom up, then an all-clear AND
 // mask), which Windows turns into an icon with CreateIconFromResourceEx.
-func iconBits(st State, size int) []byte {
+func IconBits(st State, size int) []byte {
 	img := iconImage(st, size)
 	pixels := make([]byte, size*size*4)
 	for y := 0; y < size; y++ {

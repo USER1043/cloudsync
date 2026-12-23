@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -55,13 +54,15 @@ func rels(items []blockedItem) []string {
 }
 
 // withCopies returns rel and the conflict copies next to it.
-func withCopies(local, rel string) []string {
+func withCopies(local folder, rel string) []string {
 	group := []string{rel}
-	dir := path.Dir(rel)
-	entries, _ := os.ReadDir(filepath.Join(local, filepath.FromSlash(dir)))
+	dir := parent(rel)
+	entries, _ := os.ReadDir(local.abs(dir))
+	names := local.names.Clone() // Found takes notes
 	for _, e := range entries {
-		if orig, ok := engine.ConflictOriginal(path.Join(dir, e.Name())); ok && orig == rel {
-			group = append(group, path.Join(dir, e.Name()))
+		other := path.Join(dir, names.Found(dir, e.Name()))
+		if orig, ok := engine.ConflictOriginal(other); ok && orig == rel {
+			group = append(group, other)
 		}
 	}
 	return group
@@ -231,7 +232,7 @@ func stuckFrom(run *reconcile.Plan, failed []filter.Issue) []stuckFile {
 // or recorded as in sync. The owner can settle one by downloading it from
 // Drive's website into place. Paths that a live pass can take up again are
 // returned as placed: such files, and those that are gone from Drive. Without an answer from Drive they all stay.
-func (dm *daemon) recheckStuck(ctx context.Context, db *state.DB, root, local string,
+func (dm *daemon) recheckStuck(ctx context.Context, db *state.DB, root string, local folder,
 	stat func(context.Context, string) (gdrive.File, error)) (placed []string) {
 	if len(dm.stuck[root]) == 0 {
 		return nil
@@ -250,7 +251,7 @@ func (dm *daemon) recheckStuck(ctx context.Context, db *state.DB, root, local st
 		if it, ok, err := db.Get(ctx, root, s.Rel); err == nil && ok && it.DriveID == s.driveID && it.MD5 == f.MD5 {
 			return true
 		}
-		path := filepath.Join(local, filepath.FromSlash(s.Rel))
+		path := local.abs(s.Rel)
 		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Size() == f.Size {
 			if sum, err := localfs.MD5File(path); err == nil && sum == f.MD5 {
 				placed = append(placed, s.Rel)

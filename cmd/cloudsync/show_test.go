@@ -24,7 +24,7 @@ func TestToShow(t *testing.T) {
 	for _, rel := range o.conflicts {
 		g := append([]string{rel}, o.copies[rel]...)
 		groups = append(groups, g)
-		if got := withCopies(f.local, rel); !slices.Equal(got, g) {
+		if got := withCopies(folder{dir: f.local}, rel); !slices.Equal(got, g) {
 			t.Errorf("withCopies(%q) = %q, want %q", rel, got, g)
 		}
 	}
@@ -33,7 +33,7 @@ func TestToShow(t *testing.T) {
 		for i := range want {
 			want[i] = filepath.Join(f.local, want[i])
 		}
-		if got := toShow(f.local, need, groups); !slices.Equal(got, want) {
+		if got := toShow(folder{dir: f.local}, need, groups); !slices.Equal(got, want) {
 			t.Errorf("%s: %q, want %q", when, got, want)
 		}
 	}

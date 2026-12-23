@@ -189,7 +189,7 @@ func TestIconBits(t *testing.T) {
 	states := []State{StateOK, StateBusy, StateAttention, StateError, StatePaused, StateStopped}
 	for _, size := range []int{16, 24, 32} {
 		for _, st := range states {
-			b := iconBits(st, size)
+			b := IconBits(st, size)
 			maskRow := (size + 31) / 32 * 4
 			if want := 40 + size*size*4 + maskRow*size; len(b) != want {
 				t.Fatalf("size %d state %d: %d bytes, want %d", size, st, len(b), want)
@@ -225,7 +225,7 @@ func TestIconBits(t *testing.T) {
 	// Every state looks different.
 	seen := map[string]State{}
 	for _, st := range states {
-		k := string(iconBits(st, 32))
+		k := string(IconBits(st, 32))
 		if other, dup := seen[k]; dup {
 			t.Errorf("states %d and %d have the same icon", other, st)
 		}

@@ -3,6 +3,7 @@ package notify
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"unsafe"
 
@@ -32,6 +33,7 @@ const (
 	wmContextMenu = 0x007B // right click
 	ninSelect     = 0x0400 // left click
 	ninKeySelect  = 0x0401 // Enter or Space on the focused icon
+	ninClick      = 0x0405 // NIN_BALLOONUSERCLICK: a click on a notification
 
 	nimAdd        = 0
 	nimModify     = 1
@@ -42,6 +44,7 @@ const (
 	nifIcon    = 0x02
 	nifTip     = 0x04
 	nifInfo    = 0x10
+	nifShowTip = 0x80 // version 4 icons show no tooltip without it
 
 	niifInfo    = 0x1
 	niifWarning = 0x2
@@ -105,6 +108,7 @@ type tray struct {
 	state State
 	tip   string
 	icons map[State]uintptr
+	live  []Message // shown and not cleared, newest last
 
 	cmu      sync.Mutex // guards controls
 	controls Controls
@@ -167,8 +171,21 @@ func (t *tray) proc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintpt
 		return 0
 	case message == wmTray:
 		switch uint32(lParam) & 0xFFFF {
-		case wmContextMenu, ninSelect, ninKeySelect:
+		case wmContextMenu:
 			t.showMenu()
+		case ninSelect, ninKeySelect:
+			if open := t.window(); open != nil {
+				go open("")
+			} else {
+				t.showMenu()
+			}
+		case ninClick:
+			t.mu.Lock()
+			open := clickOpens(t.live, t.window())
+			t.mu.Unlock()
+			if open != nil {
+				go open("")
+			}
 		}
 		return 0
 	case message == wmDestroy:
@@ -177,6 +194,23 @@ func (t *tray) proc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintpt
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(message), wParam, lParam)
 	return r
+}
+
+// window returns what opens the CloudSync window, or nil.
+func (t *tray) window() func(token string) {
+	t.cmu.Lock()
+	defer t.cmu.Unlock()
+	return t.controls.OpenWindow
+}
+
+// clickOpens returns what a click on a notification opens. Windows doesn't
+// say which one was clicked, so while there are several it is the window,
+// which shows what all of them are about.
+func clickOpens(live []Message, window func(string)) func(string) {
+	if len(live) == 0 || (len(live) > 1 && window != nil) {
+		return window
+	}
+	return live[len(live)-1].Open
 }
 
 func (t *tray) data() notifyIconData {
@@ -194,7 +228,7 @@ func (t *tray) setState(st State, text string) {
 	}
 	t.state, t.tip = st, text
 	d := t.data()
-	d.flags = nifIcon | nifTip
+	d.flags = nifIcon | nifTip | nifShowTip
 	d.icon = t.iconFor(st)
 	copyUTF16(d.tip[:], text)
 	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&d)))
@@ -212,7 +246,7 @@ func (t *tray) add() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	d := t.data()
-	d.flags = nifMessage | nifIcon | nifTip
+	d.flags = nifMessage | nifIcon | nifTip | nifShowTip
 	d.callbackMessage = wmTray
 	d.icon = t.iconFor(t.state)
 	copyUTF16(d.tip[:], t.tip)
@@ -228,7 +262,7 @@ func (t *tray) show(m Message) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	d := t.data()
-	d.flags = nifInfo
+	d.flags = nifInfo | nifShowTip
 	copyUTF16(d.infoTitle[:], m.Title)
 	copyUTF16(d.info[:], m.Body)
 	d.infoFlags = niifInfo
@@ -238,16 +272,26 @@ func (t *tray) show(m Message) error {
 	if r, _, err := procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&d))); r == 0 {
 		return fmt.Errorf("showing a notification: %w", err)
 	}
+	t.live = append(without(t.live, m.Key), m)
 	return nil
 }
 
-// clear takes down the balloon being shown, if any; Windows keeps no
-// handle to a single notification, so key doesn't matter.
-func (t *tray) clear(string) {
+func without(live []Message, key string) []Message {
+	return slices.DeleteFunc(live, func(m Message) bool { return m.Key == key })
+}
+
+// clear takes down the notification under key if it is the newest; Windows
+// keeps no handle to an older one.
+func (t *tray) clear(key string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	newest := len(t.live) > 0 && t.live[len(t.live)-1].Key == key
+	t.live = without(t.live, key)
+	if !newest {
+		return
+	}
 	d := t.data()
-	d.flags = nifInfo
+	d.flags = nifInfo | nifShowTip
 	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&d)))
 }
 

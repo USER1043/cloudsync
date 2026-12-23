@@ -185,13 +185,8 @@ func (t *trayApp) showWarnings(warnings []warning) {
 	}
 	for _, w := range fresh {
 		m := w.message()
-		if canShow && w.Key == stoppedKey {
-			m.Action = openLogLabel
-			m.Open = func(token string) {
-				if err := showLog(token); err != nil {
-					t.log("Couldn't open the log: %v", err)
-				}
-			}
+		if w.About != nil {
+			m = about(m, *w.About, t.cfg.Roots, t.log)
 		}
 		if _, err := t.notes.Send(m); err != nil {
 			t.log("Couldn't show a notification: %v", err)

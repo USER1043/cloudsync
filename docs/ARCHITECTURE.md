@@ -29,6 +29,8 @@ Commands: `login`, `logout`, `whoami`, `init`, `plan`, `sync`, `deletes`,
 |---|---|
 | `plan.go`, `sync.go` | `plan` and `sync`. They use `plan.FirstSync` until a root's first sync is done, then `twoway.go`. `openState` takes the sync lock and waits for another process's lock; `peekState` reads without it |
 | `twoway.go` | Later syncs: `planLater` (root-folder checks, `reconcile.Reconcile` with `Skips`, `Gate`), `syncLater`/`runLater` (delete log, held deletes, `engine.Sync`) |
+| `folder.go` | `folder`: a synced folder's path plus its stand-in names, for code that touches files directly (`decide.go`, `show.go`, `window.go`). Use `abs`/`absNew`, never `filepath.Join` with a true path |
+| `show.go` | What a click on a notification opens: a `subject` (files, log, held deletes, choice), kept in `status.json` so the Windows tray can open it. `show_linux.go` uses D-Bus and `xdg-open`, `show_windows.go` the shell (`SHOpenFolderAndSelectItems`, `ShellExecute`) |
 | `deletes.go` | `deletes`, `deletes approve`, `deletes cancel`. Approve and cancel run a full sync with that answer, so held deletes are re-checked first |
 | `run.go` | `cloudsync run`: catch-up per root with retries, then a loop: `internal/watch` signal → `schedule` (3 s quiet, 30 s cap) → live pass; hourly rescan; flush at exit; `fatal` vs retried errors. Also `alert`/`resolve`, `trouble`/`recovered` (quiet until offline 30 min or failing 10 min), `afterSync` (held deletes, conflicts, failing files), `shutdownStarting`, `holding`, `flush` (40 s, skipped at once if `Ping` fails) |
 | `live.go` | `planLive` rescans and reconciles against the state DB standing in for Drive (`treeFromBase`), so a live pass only uploads, moves or trashes in Drive. It skips held deletes, files changed in the last 2 s and the `session`'s unsynced Drive paths; its held deletes join the pending question (`later.live`) |
@@ -38,7 +40,7 @@ Commands: `login`, `logout`, `whoami`, `init`, `plan`, `sync`, `deletes`,
 | `status.go` | `statusKeeper` writes `status.json` in the state folder (state, detail, recent warnings); `run.lock` marks `run` as running (one instance); `cloudsync status` |
 | `setup.go` | `start`/`stop`/`update`, `place` (usual vs scratch placement), the `service` interface |
 | `setup_linux.go` | Two systemd user units: the sync and the tray icon |
-| `setup_windows.go` | Startup entry (runs `tray`), windowless copy, named events (stop, trayexit, syncnow, pause, resume), `launchTray/launchRun/haltRun`, `run --log-file` and `tray` with `--config/--state-dir` |
+| `setup_windows.go` | Startup entry (runs `tray`), windowless copy, named events (stop, trayexit, syncnow, pause, resume, window, windowexit), `launchTray/launchRun/haltRun`, `run --log-file` and `tray` with `--config/--state-dir` |
 | `tray.go` | `cloudsync tray`: the icon's process. Takes `tray.lock`, polls `status.json` every second for the icon state, builds the menu's `Controls`, and acts through a `traySystem`. On Windows it also starts `run` and shows new warnings (balloons) |
 | `tray_windows.go`, `tray_linux.go` | The `traySystem` of each: named events and Explorer; systemctl, `xdg-open`, the journal, and a session-bus object in `run` for sync now, pause and resume |
 | `control.go` | Tray helpers that need no Windows: `trayState`, `statusLine`, `warningDiff`, `tray.lock`, `readStatus`, and `ctlOp` (sync now / pause / resume) that `run`'s live loop (and `waitPaused` during the catch-up) handles; `interruptible` lets a pause cancel the work in progress |
@@ -176,12 +178,14 @@ window on a locked thread, answering `WM_QUERYENDSESSION` with
 
 ### `internal/window` and the CloudSync window
 
-`page.html` draws the window; `window_linux.go` shows it with WebKitGTK. The
+`page.html` draws the window; `window_linux.go` shows it with WebKitGTK,
+`window_windows.go` with WebView2 (its files are in `window/` in the state
+folder; `window.lock` marks it as open). The
 page gets data through `update(...)`/`done(...)` and reports clicks with a
 script message; file names are only ever set as text. `cloudsync window`
 (`cmd/cloudsync/window.go`) polls `status.json`, whose `issues` and `recent`
 `run` keeps for it, and passes a choice to `run` over the session bus
-(`Decide`). `daemon.decide` in `decide.go` checks the files are the ones the
+(`Decide`) or, on Windows, a named pipe (`decide_windows.go`). `daemon.decide` in `decide.go` checks the files are the ones the
 owner saw and then renames and trashes them like the owner would, so the
 normal pass syncs the result.
 
@@ -193,7 +197,8 @@ problem is gone; a nil `*Notifier` is a no-op. Linux:
 `org.freedesktop.Notifications` on the session bus (critical ones stay
 until dismissed; a click runs `Message.Open`, set in `cmd/cloudsync/show.go`), and in `tray_linux.go` a StatusNotifierItem icon with a
 dbusmenu menu, tested on a private `dbus-daemon`. Windows: a tray icon (`Shell_NotifyIconW`) on a hidden
-window; balloons show as notifications. The icon also has a right/left-click
+window; balloons show as notifications, and `clickOpens` decides what a click
+on one opens. A left click opens the window; a right click opens the
 menu (`menu.go`: `Controls`, `Snapshot`, the pure `buildMenu` and
 `choose`; `menu_windows.go` draws it with `TrackPopupMenu`) and a colour
 and tooltip set with `SetState` (`icon.go` draws a cloud with a symbol per state (tick, sync arrows, !, cross, pause, stop) at runtime, at the display's tray size,

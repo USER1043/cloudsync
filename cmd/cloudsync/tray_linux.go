@@ -62,16 +62,17 @@ func (m controlMethods) Decide(kind, root, rel, keep, seen string) *dbus.Error {
 
 // watchControl turns the tray's requests into ops for the live loop. Without
 // a session bus there is no tray either.
-func watchControl(ctx context.Context, p placement, send func(ctlOp), decide decider) {
+func watchControl(ctx context.Context, p placement, send func(ctlOp), decide decider) error {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		return
+		return nil
 	}
 	context.AfterFunc(ctx, func() { conn.Close() })
 	if err := conn.Export(controlMethods{send, decide}, controlPath, controlIface); err != nil {
-		return
+		return err
 	}
-	conn.RequestName(controlName(p), dbus.NameFlagDoNotQueue)
+	_, err = conn.RequestName(controlName(p), dbus.NameFlagDoNotQueue)
+	return err
 }
 
 func (s *systemdUser) ask(what string) error {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/USER1043/cloudsync/internal/config"
+	"github.com/USER1043/cloudsync/internal/notify"
 	"github.com/USER1043/cloudsync/internal/window"
 )
 
@@ -105,7 +106,7 @@ func runWindow(ctx context.Context, args []string) error {
 	defer cancel()
 	// A second window only brings the first to the front.
 	present := make(chan string, 4)
-	first, err := onlyWindow(ctx, p, activationToken(), present)
+	first, err := onlyWindow(ctx, p, activationToken(), present, cancel)
 	if err != nil || !first {
 		return err
 	}
@@ -116,6 +117,8 @@ func runWindow(ctx context.Context, args []string) error {
 			a.follow(ctx, present)
 		},
 		Message: a.message,
+		DataDir: filepath.Join(p.stateDir, "window"),
+		Icon:    func(size int) []byte { return notify.IconBits(notify.StateOK, size) },
 	})
 }
 
@@ -197,17 +200,9 @@ func (a *windowApp) do(r request) error {
 	if !found {
 		return errors.New("that has been sorted out already")
 	}
-	local := ""
-	for _, root := range a.cfg.Roots {
-		if root.Name == i.Root {
-			var err error
-			if local, err = root.LocalPath(); err != nil {
-				return err
-			}
-		}
-	}
-	if local == "" {
-		return fmt.Errorf("no folder named %q is set up", i.Root)
+	local, err := folderNamed(a.cfg.Roots, i.Root)
+	if err != nil {
+		return err
 	}
 	rels, need := []string{i.Rel}, 1
 	if len(i.Versions) > 0 {
@@ -221,7 +216,7 @@ func (a *windowApp) do(r request) error {
 		return showFiles(toShow(local, need, [][]string{rels}), "")
 	case "open":
 		for _, rel := range rels {
-			if err := openPath(filepath.Join(local, filepath.FromSlash(rel)), ""); err != nil {
+			if err := openPath(local.abs(rel), ""); err != nil {
 				return err
 			}
 		}

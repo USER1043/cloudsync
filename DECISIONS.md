@@ -208,7 +208,8 @@ and change one only after discussing it. Problems and open work are in
   ones that were shown. Up to 3 new conflicts are asked about one by one;
   older ones stay in the reminder and the window.
 - **The window is one web page built into the program** (owner, 2026-12-23),
-  so Windows can use the same page later. Linux shows it with GTK 3 and
+  and both systems show the same page. Windows uses WebView2
+  (`wailsapp/go-webview2`, no C compiler needed). Linux shows it with GTK 3 and
   WebKitGTK through `purego` (no C compiler needed), in a process of its own
   that ends when it is closed. No network port. Wayland doesn't let it choose
   its place, so it can't sit above the icon as OneDrive's does. `purego` makes
@@ -217,7 +218,14 @@ and change one only after discussing it. Problems and open work are in
   2026-12-23): amber with "!" while syncing works but files need a decision.
 - **A click on a notification opens what it is about** (owner, 2026-12-23):
   the files, the held deletes or the log. That click only shows things; only
-  a button that says so picks a version. Linux first; Windows is `ISSUES.md` #22.
+  a button that says so picks a version.
+- **On Windows** (owner, 2026-12-23): balloons have no buttons, so a new conflict
+  says "Click to choose" and opens the window, which never opens by itself.
+  Windows doesn't say which balloon was clicked, so while several are live a
+  click opens the window. A left click on the icon opens the window, a right
+  click the menu. Choices reach `run` through a named pipe that only the owner's
+  account can open. A program or script is never opened from the window, only
+  shown in its folder.
 - **Linux:** freedesktop notifications on the session bus, from `run`; the
   tray shows only why the sync stopped, as `run` is gone by then.
   **Windows:** the tray process shows balloons for the warnings `run` keeps
