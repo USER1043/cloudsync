@@ -67,6 +67,7 @@ type trayItem struct {
 	snap     Snapshot
 	items    []menuItem // the menu as last given to the panel
 	revision uint32
+	token    string // from ProvideXdgActivationToken
 }
 
 // newTrayItem puts the icon in the panel. conn must be its own connection:
@@ -86,7 +87,7 @@ func newTrayItem(conn *dbus.Conn, c Controls) (*trayItem, error) {
 		"OverlayIconName": val(""), "OverlayIconPixmap": val([]pixmap{}),
 		"AttentionIconName": val(""), "AttentionIconPixmap": val([]pixmap{}), "AttentionMovieName": val(""),
 		"ToolTip":    val(tooltip{Pixmap: []pixmap{}, Title: t.text}),
-		"ItemIsMenu": val(true), "Menu": val(menuPath), // a left click opens the menu too
+		"ItemIsMenu": val(c.OpenWindow == nil), "Menu": val(menuPath), // without a window a left click opens the menu too
 	}})
 	if err != nil {
 		return nil, err
@@ -97,7 +98,7 @@ func newTrayItem(conn *dbus.Conn, c Controls) (*trayItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	item, menu := itemMethods{}, menuMethods{t}
+	item, menu := itemMethods{t}, menuMethods{t}
 	for _, e := range []struct {
 		v     any
 		path  dbus.ObjectPath
@@ -205,11 +206,29 @@ func (t *trayItem) setState(st State, text string) {
 	}
 }
 
-// itemMethods are the clicks the panel reports. The menu does everything,
-// so there is nothing to do for them.
-type itemMethods struct{}
+// itemMethods are the clicks the panel reports: a left click opens the
+// window. The panel shows the menu by itself.
+type itemMethods struct{ t *trayItem }
 
-func (itemMethods) Activate(x, y int32) *dbus.Error                    { return nil }
+// ProvideXdgActivationToken comes just before a click; the token lets the
+// window come to the front.
+func (m itemMethods) ProvideXdgActivationToken(token string) *dbus.Error {
+	m.t.mu.Lock()
+	defer m.t.mu.Unlock()
+	m.t.token = token
+	return nil
+}
+
+func (m itemMethods) Activate(x, y int32) *dbus.Error {
+	m.t.mu.Lock()
+	defer m.t.mu.Unlock()
+	if open := m.t.controls.OpenWindow; open != nil {
+		go open(m.t.token)
+	}
+	m.t.token = ""
+	return nil
+}
+
 func (itemMethods) SecondaryActivate(x, y int32) *dbus.Error           { return nil }
 func (itemMethods) ContextMenu(x, y int32) *dbus.Error                 { return nil }
 func (itemMethods) Scroll(delta int32, orientation string) *dbus.Error { return nil }

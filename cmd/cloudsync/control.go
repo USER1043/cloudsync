@@ -119,7 +119,7 @@ func waiting(st runStatus) []string {
 	var titles []string
 	for _, w := range st.Warnings {
 		switch kind, _, _ := strings.Cut(w.Key, ":"); kind {
-		case "conflict", "renamed", "blocked", "held", "failed":
+		case "conflict", "renamed", "blocked", "held", "failed", "ask":
 			titles = append(titles, w.Title)
 		}
 	}

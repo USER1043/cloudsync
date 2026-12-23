@@ -245,7 +245,7 @@ func watchEvent(ctx context.Context, name string, manual bool, fn func()) {
 }
 
 // watchControl turns the tray's requests into ops for the live loop.
-func watchControl(ctx context.Context, p placement, send func(ctlOp)) {
+func watchControl(ctx context.Context, p placement, send func(ctlOp), _ decider) {
 	for what, op := range map[string]ctlOp{"syncnow": ctlSyncNow, "pause": ctlPause, "resume": ctlResume} {
 		watchEvent(ctx, controlEventName(p, what), false, func() { send(op) })
 	}

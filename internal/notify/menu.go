@@ -35,6 +35,7 @@ type Snapshot struct {
 type Controls struct {
 	Snapshot func() Snapshot
 
+	OpenWindow      func(token string) // also a left click on the icon (Linux)
 	SyncNow         func()
 	Pause, Resume   func()
 	StartSync       func()
@@ -55,6 +56,7 @@ const (
 	idLog
 	idLogin
 	idExit
+	idWindow
 	idFolder = 100
 )
 
@@ -73,6 +75,9 @@ func buildMenu(c Controls, s Snapshot) []menuItem {
 	var m []menuItem
 	m = append(m, menuItem{id: idStatus, label: s.Status, disabled: true}, sep)
 
+	if c.OpenWindow != nil {
+		m = append(m, menuItem{id: idWindow, label: "Open CloudSync"}, sep)
+	}
 	if c.SyncNow != nil {
 		m = append(m, menuItem{id: idSyncNow, label: "Sync now", disabled: !s.Running})
 	}
@@ -140,6 +145,8 @@ func choose(c Controls, s Snapshot, id int) bool {
 		return true
 	}
 	switch {
+	case id == idWindow && c.OpenWindow != nil:
+		return run(func() { c.OpenWindow("") })
 	case id == idSyncNow:
 		return run(c.SyncNow)
 	case id == idPauseResume:

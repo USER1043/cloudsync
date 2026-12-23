@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -29,7 +31,10 @@ func controlName(p placement) string {
 
 var controlOps = map[string]ctlOp{"syncnow": ctlSyncNow, "pause": ctlPause, "resume": ctlResume}
 
-type controlMethods struct{ send func(ctlOp) }
+type controlMethods struct {
+	send   func(ctlOp)
+	decide decider
+}
 
 // Ask is called by the tray with a key of controlOps.
 func (m controlMethods) Ask(what string) *dbus.Error {
@@ -41,15 +46,29 @@ func (m controlMethods) Ask(what string) *dbus.Error {
 	return nil
 }
 
+// Decide is called by the window with the owner's choice for an issue. seen
+// is the versions they were shown, as JSON.
+func (m controlMethods) Decide(kind, root, rel, keep, seen string) *dbus.Error {
+	var vs []fileVersion
+	err := json.Unmarshal([]byte(seen), &vs)
+	if err == nil {
+		err = m.decide(kind, root, rel, keep, vs)
+	}
+	if err != nil {
+		return dbus.MakeFailedError(errors.New(describe(err)))
+	}
+	return nil
+}
+
 // watchControl turns the tray's requests into ops for the live loop. Without
 // a session bus there is no tray either.
-func watchControl(ctx context.Context, p placement, send func(ctlOp)) {
+func watchControl(ctx context.Context, p placement, send func(ctlOp), decide decider) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return
 	}
 	context.AfterFunc(ctx, func() { conn.Close() })
-	if err := conn.Export(controlMethods{send}, controlPath, controlIface); err != nil {
+	if err := conn.Export(controlMethods{send, decide}, controlPath, controlIface); err != nil {
 		return
 	}
 	conn.RequestName(controlName(p), dbus.NameFlagDoNotQueue)

@@ -39,6 +39,16 @@ type Message struct {
 	// program it opens come to the front. Linux only so far.
 	Action string
 	Open   func(token string)
+
+	// Buttons replace the one that Action labels; Open is then only for a
+	// click on the notification itself.
+	Buttons []Button
+}
+
+// Button is a choice offered by a notification.
+type Button struct {
+	Label string
+	Do    func(token string)
 }
 
 // Notifier shows Messages. A nil *Notifier shows nothing, so callers can

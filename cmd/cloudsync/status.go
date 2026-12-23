@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/USER1043/cloudsync/internal/config"
 	"github.com/USER1043/cloudsync/internal/filter"
 	"github.com/USER1043/cloudsync/internal/notify"
+	"github.com/USER1043/cloudsync/internal/reconcile"
 	"github.com/USER1043/cloudsync/internal/state"
 )
 
@@ -30,6 +32,7 @@ const (
 	statusFile  = "status.json"
 	runLockFile = "run.lock"
 	maxWarnings = 20
+	maxRecent   = 30
 )
 
 // runStatus is what `cloudsync run` is doing, kept in the state folder for
@@ -42,6 +45,8 @@ type runStatus struct {
 	Detail   string    `json:"detail"` // what's wrong, if anything
 	Since    time.Time `json:"since"`  // when State began
 	Warnings []warning `json:"warnings,omitempty"`
+	Issues   []issue   `json:"issues,omitempty"` // for the window
+	Recent   []recent  `json:"recent,omitempty"` // newest first; kept across starts
 }
 
 // warning is a notification as it was sent, newest first in runStatus.
@@ -68,8 +73,67 @@ func newStatusKeeper(dir string) *statusKeeper {
 	now := time.Now()
 	return &statusKeeper{
 		path: filepath.Join(dir, statusFile),
-		st:   runStatus{PID: os.Getpid(), Started: now, Since: now, State: "starting"},
+		st:   runStatus{PID: os.Getpid(), Started: now, Since: now, State: "starting", Recent: readStatus(dir).Recent},
 	}
+}
+
+// synced records a file for the window's list of recent activity.
+func (k *statusKeeper) synced(root, rel string, op reconcile.Op) {
+	what := map[reconcile.Op]string{
+		reconcile.Upload: "uploaded", reconcile.Download: "downloaded", reconcile.Conflict: "kept both versions",
+		reconcile.TrashLocal: "deleted here", reconcile.TrashRemote: "deleted in Drive",
+		reconcile.MoveLocal: "renamed or moved here", reconcile.MoveRemote: "renamed or moved in Drive",
+	}[op]
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.st.Recent = slices.Insert(k.st.Recent, 0, recent{At: time.Now(), Root: root, Rel: rel, What: what})
+	if len(k.st.Recent) > maxRecent {
+		k.st.Recent = k.st.Recent[:maxRecent]
+	}
+	k.save()
+}
+
+// setIssues replaces the issues under key (issue.key).
+func (k *statusKeeper) setIssues(key string, list []issue) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	was := slices.Clone(k.st.Issues)
+	k.st.Issues = slices.DeleteFunc(k.st.Issues, func(i issue) bool { return i.key() == key })
+	k.st.Issues = append(k.st.Issues, list...)
+	slices.SortStableFunc(k.st.Issues, func(a, b issue) int { return strings.Compare(a.key(), b.key()) })
+	if !reflect.DeepEqual(was, k.st.Issues) {
+		k.save()
+	}
+}
+
+// issue returns the one about rel under key.
+func (k *statusKeeper) issue(key, rel string) (issue, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, i := range k.st.Issues {
+		if i.key() == key && i.Rel == rel {
+			return i, true
+		}
+	}
+	return issue{}, false
+}
+
+func (k *statusKeeper) replaceIssue(with issue) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for n, i := range k.st.Issues {
+		if i.key() == with.key() && i.Rel == with.Rel {
+			k.st.Issues[n] = with
+			k.save()
+		}
+	}
+}
+
+func (k *statusKeeper) dropIssue(key, rel string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.st.Issues = slices.DeleteFunc(k.st.Issues, func(i issue) bool { return i.key() == key && i.Rel == rel })
+	k.save()
 }
 
 // set records what the daemon is doing.

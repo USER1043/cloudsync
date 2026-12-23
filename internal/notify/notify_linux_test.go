@@ -64,7 +64,7 @@ func TestClick(t *testing.T) {
 	}
 
 	a := send(Message{Key: "a", Title: "A", Critical: true, Action: "Show files", Open: opens("a")})
-	if want := []string{"default", "Show files", "open", "Show files"}; !slices.Equal(a.actions, want) {
+	if want := []string{"default", "Show files", "button0", "Show files"}; !slices.Equal(a.actions, want) {
 		t.Errorf("actions = %q, want %q", a.actions, want)
 	}
 	if v, ok := a.hints["resident"]; !ok || v.Value() != true {
@@ -84,7 +84,7 @@ func TestClick(t *testing.T) {
 	if got := receive(t, clicked, "the click"); got != "a tok" {
 		t.Errorf("clicked %q, want %q", got, "a tok")
 	}
-	emit(desk, "ActionInvoked", b.id, "open")
+	emit(desk, "ActionInvoked", b.id, "button0")
 	if got := receive(t, clicked, "the button"); got != "b " {
 		t.Errorf("clicked %q, want %q", got, "b ")
 	}
@@ -96,9 +96,19 @@ func TestClick(t *testing.T) {
 		t.Errorf("clicked %q, want %q", got, "a2 ")
 	}
 
+	// Buttons each do their own thing.
+	c := send(Message{Key: "q", Title: "Q", Open: opens("q"), Buttons: []Button{{"Mine", opens("mine")}, {"Both", opens("both")}}})
+	emit(desk, "ActionInvoked", c.id, "button1")
+	if got := receive(t, clicked, "the second button"); got != "both " {
+		t.Errorf("clicked %q, want %q", got, "both ")
+	}
+	f.clear("q")
+	receive(t, srv.closed, "the question to close")
+	emit(desk, "NotificationClosed", c.id, uint32(3))
+
 	// Closed ones are forgotten; the rest go when CloudSync does.
 	emit(desk, "NotificationClosed", b.id, uint32(2))
-	for end := time.Now().Add(5 * time.Second); f.opener(b.id) != nil; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); f.click(b.id, clickAction) != nil; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("a closed notification is still remembered")
 		}

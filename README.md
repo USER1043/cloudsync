@@ -196,6 +196,17 @@ stopped). Click it for a menu:
   `cloudsync start`, or on Windows use the *CloudSync* Start Menu entry, to
   bring it back.
 
+### The CloudSync window (Linux)
+
+Click the cloud in the tray (or choose *Open CloudSync* in its menu) for a
+small window with what needs you and what synced recently. A file edited in
+two places can be sorted out there: keep this laptop's version, keep Google
+Drive's, or keep both. The version you don't keep goes to the trash. If a
+file changed after you were asked, nothing is done and you are asked again.
+
+The window needs WebKitGTK 4.1 (`webkit2gtk4.1` on Fedora, where it is
+usually installed already). Without it, clicking the cloud shows the menu.
+
 ### Notifications
 
 `cloudsync run` stays quiet while things work. It shows a desktop
@@ -215,13 +226,17 @@ only for:
 - no connection to Google Drive for 30 minutes, or Google's servers failing
   for 10 minutes (with a link to Google's status page; not your setup).
 
+On Linux, a file just found to be edited in two places gets a notification of
+its own, with buttons to keep this laptop's version, Google Drive's, or both.
+Unanswered, it becomes an ordinary reminder.
+
 Whatever needs a decision from you is shown again every time CloudSync
 starts, until you've made it. For a file edited in two places, compare it
 with its `(conflict ...)` copy, then delete the one you don't want, or
 rename the copy to keep both; no command is needed.
 
 On Linux, click a notification (or its button) to see what it is about: the
-files, selected in your file manager, the list of held deletes, or the log.
+files, selected in your file manager, the CloudSync window, the list of held deletes, or the log.
 With several files it shows all that still need you (at most 10 folders at a
 time). A click never changes anything. (Not on Windows yet.)
 

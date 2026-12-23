@@ -65,6 +65,7 @@ In this order. Discuss the design with the owner before coding.
 | 21 | Google won't let a file it flags as malware or spam be downloaded | open; the owner decides about the file |
 | 22 | Clicking a notification does nothing | fixed on Linux; open on Windows |
 | 23 | The icon was green while files waited for the owner | fixed; Windows shares the code |
+| 24 | The CloudSync window and choosing a version from a notification are Linux only | open |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -492,3 +493,14 @@ In this order. Discuss the design with the owner before coding.
   Reminders also count down as files are dealt with.
 - **Known limit:** a file replaced in Drive is only fetched, and its warning
   cleared, at the next start.
+
+## 24. The window and version buttons are Linux only
+
+- **Built for Linux 2026-12-23:** a window from the tray icon, and buttons on
+  the notification for a new conflict. Windows keeps the menu and reminders.
+- **To do on Windows:** show `internal/window/page.html` with WebView2
+  (`window_other.go` lists what is needed; the page already posts to
+  `chrome.webview`); open it on a left click on the icon; carry choices to
+  `run` (Linux uses the session bus, `Decide`); map paths through `winname` in
+  `decide.go`. Balloons can't have buttons, so a new conflict should open the
+  window or say to click the icon. Goes together with #22.

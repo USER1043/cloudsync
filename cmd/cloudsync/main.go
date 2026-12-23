@@ -45,6 +45,9 @@ Commands:
             and can sync now, pause, stop and start the background sync, open
             the folder or log, and exit. It starts at login. Use start to
             run it.
+  window    Open the CloudSync window: what needs you, with buttons to sort
+            it out, and what synced recently (Linux). Clicking the tray icon
+            does the same.
   status    Show whether run is going, when Drive was last checked, what is
             waiting to upload, held deletes and recent warnings
   start     Keep CloudSync running in the background from now on: installs
@@ -94,6 +97,8 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return runRun(ctx, args)
 	case "tray":
 		return runTray(ctx, args)
+	case "window":
+		return runWindow(ctx, args)
 	case "status":
 		return runStatusCmd(ctx, args)
 	case "start":

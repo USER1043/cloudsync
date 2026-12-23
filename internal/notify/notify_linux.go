@@ -24,7 +24,7 @@ type freedesktop struct {
 	mu  sync.Mutex
 	ids map[string]uint32 // notification ID per key, so a new one replaces it
 
-	opens map[uint32]func(token string) // Message.Open per notification on screen
+	clicks map[uint32]map[string]func(token string) // per notification on screen, by action
 
 	trayConn *dbus.Conn // the tray icon's own connection, once it has Controls
 	tray     *trayItem
@@ -39,7 +39,7 @@ func newBackend() (backend, error) {
 }
 
 func newFreedesktop(conn *dbus.Conn) *freedesktop {
-	f := &freedesktop{conn: conn, ids: map[string]uint32{}, opens: map[uint32]func(string){}}
+	f := &freedesktop{conn: conn, ids: map[string]uint32{}, clicks: map[uint32]map[string]func(string){}}
 	// Without its signals notifications still show; clicks just do nothing.
 	if conn.AddMatchSignal(dbus.WithMatchSender(service), dbus.WithMatchObjectPath(objPath), dbus.WithMatchInterface(iface)) == nil {
 		signals := make(chan *dbus.Signal, 32)
@@ -57,21 +57,21 @@ func (f *freedesktop) listen(signals <-chan *dbus.Signal) {
 		var text string
 		switch s.Name {
 		case iface + ".ActivationToken":
-			if dbus.Store(s.Body, &id, &text) == nil && f.opener(id) != nil {
+			if dbus.Store(s.Body, &id, &text) == nil && f.click(id, clickAction) != nil {
 				tokens[id] = text
 			}
 		case iface + ".ActionInvoked":
 			if dbus.Store(s.Body, &id, &text) != nil {
 				continue
 			}
-			if open := f.opener(id); open != nil {
-				go open(tokens[id])
+			if do := f.click(id, text); do != nil {
+				go do(tokens[id])
 			}
 			delete(tokens, id)
 		case iface + ".NotificationClosed":
 			if dbus.Store(s.Body, &id, &reason) == nil {
 				f.mu.Lock()
-				delete(f.opens, id)
+				delete(f.clicks, id)
 				f.mu.Unlock()
 				delete(tokens, id)
 			}
@@ -79,10 +79,13 @@ func (f *freedesktop) listen(signals <-chan *dbus.Signal) {
 	}
 }
 
-func (f *freedesktop) opener(id uint32) func(string) {
+// clickAction is the action of a click on the notification itself.
+const clickAction = "default"
+
+func (f *freedesktop) click(id uint32, action string) func(string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.opens[id]
+	return f.clicks[id][action]
 }
 
 // markup escapes text for the body, which notification servers may read
@@ -98,9 +101,18 @@ func (f *freedesktop) show(m Message) error {
 	}
 	hints := map[string]dbus.Variant{"urgency": dbus.MakeVariant(urgency)}
 	actions := []string{}
+	var clicks map[string]func(string)
 	if m.Open != nil {
-		// "default" is a click on the notification itself.
-		actions = []string{"default", m.Action, "open", m.Action}
+		buttons := m.Buttons
+		if len(buttons) == 0 {
+			buttons = []Button{{m.Action, m.Open}}
+		}
+		actions, clicks = []string{clickAction, m.Action}, map[string]func(string){clickAction: m.Open}
+		for i, b := range buttons {
+			name := fmt.Sprintf("button%d", i)
+			actions = append(actions, name, b.Label)
+			clicks[name] = b.Do
+		}
 		if m.Critical {
 			hints["resident"] = dbus.MakeVariant(true) // stay after a click, until dismissed
 		}
@@ -112,9 +124,9 @@ func (f *freedesktop) show(m Message) error {
 		return fmt.Errorf("showing a notification: %w", err)
 	}
 	f.ids[m.Key] = id
-	delete(f.opens, id)
-	if m.Open != nil {
-		f.opens[id] = m.Open
+	delete(f.clicks, id)
+	if clicks != nil {
+		f.clicks[id] = clicks
 	}
 	return nil
 }
@@ -169,7 +181,7 @@ func (f *freedesktop) close() {
 	// Nothing will answer a click from here on, so take those down.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	for id := range f.opens {
+	for id := range f.clicks {
 		f.conn.Object(service, objPath).CallWithContext(ctx, iface+".CloseNotification", dbus.FlagNoAutoStart, id)
 	}
 	f.conn.Close()

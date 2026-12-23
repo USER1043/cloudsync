@@ -193,11 +193,23 @@ and change one only after discussing it. Problems and open work are in
 - **Notifications are short** (owner, 2026-12-23): what happened and what to
   do, without how CloudSync works or which command lists more. Several files
   are only counted when their names get long (`named`, 80 characters).
+- **Conflicts can be decided in a window or on the notification** (owner,
+  2026-12-23). Both versions are still saved first. The version not kept goes
+  to the trash; "keep both" gives the copy an ordinary name, `notes (from
+  Linux).docx`. A choice is carried out only if the files are exactly the
+  ones that were shown. Up to 3 new conflicts are asked about one by one;
+  older ones stay in the reminder and the window.
+- **The window is one web page built into the program** (owner, 2026-12-23),
+  so Windows can use the same page later. Linux shows it with GTK 3 and
+  WebKitGTK through `purego` (no C compiler needed), in a process of its own
+  that ends when it is closed. No network port. Wayland doesn't let it choose
+  its place, so it can't sit above the icon as OneDrive's does. `purego` makes
+  the Linux program need glibc.
 - **The tray icon is green only when nothing waits for the owner** (owner,
   2026-12-23): amber with "!" while syncing works but files need a decision.
 - **A click on a notification opens what it is about** (owner, 2026-12-23):
-  the files, the held deletes or the log. It only shows things; it never
-  deletes or picks a version. Linux first; Windows is `ISSUES.md` #22.
+  the files, the held deletes or the log. That click only shows things; only
+  a button that says so picks a version. Linux first; Windows is `ISSUES.md` #22.
 - **Linux:** freedesktop notifications on the session bus, from `run`; the
   tray shows only why the sync stopped, as `run` is gone by then.
   **Windows:** the tray process shows balloons for the warnings `run` keeps

@@ -223,11 +223,20 @@ func (t *trayApp) controls() notify.Controls {
 			}
 		}
 	}
+	var open func(string)
+	if canWindow() {
+		open = func(token string) {
+			if err := openWindow(token); err != nil {
+				t.log("Couldn't open the window: %v", err)
+			}
+		}
+	}
 	return notify.Controls{
-		Snapshot: t.snapshot,
-		SyncNow:  ask("syncnow"),
-		Pause:    ask("pause"),
-		Resume:   ask("resume"),
+		Snapshot:   t.snapshot,
+		OpenWindow: open,
+		SyncNow:    ask("syncnow"),
+		Pause:      ask("pause"),
+		Resume:     ask("resume"),
 		StartSync: func() {
 			t.startSync()
 		},

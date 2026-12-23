@@ -32,7 +32,8 @@ type later struct {
 	// only local changes. It leaves the deletes held earlier (heldItems)
 	// alone and adds any it holds itself to them.
 	live      bool
-	lookFirst bool // see session
+	lookFirst bool                              // see session
+	synced    func(rel string, op reconcile.Op) // engine.Options.Synced
 	heldItems []state.HeldDelete
 }
 
@@ -331,7 +332,7 @@ func runLater(ctx context.Context, w io.Writer, l *later, d *gdrive.Client, db *
 		return nil, err
 	}
 
-	opt := engine.Options{Root: root, Local: l.in.local, RootID: l.rootID, Label: osLabel(), Log: w, Names: l.in.names, Explain: describe, LookFirst: l.lookFirst}
+	opt := engine.Options{Root: root, Local: l.in.local, RootID: l.rootID, Label: osLabel(), Log: w, Names: l.in.names, Explain: describe, LookFirst: l.lookFirst, Synced: l.synced}
 	if f, ok := w.(*os.File); ok && l.run.Changes() {
 		fmt.Fprintln(w)
 		if bar := newProgressBar(f); bar != nil {

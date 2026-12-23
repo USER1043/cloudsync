@@ -67,8 +67,9 @@ func TestTrayItem(t *testing.T) {
 			return Snapshot{Status: "CloudSync: in sync", Running: true, Paused: paused.Load(), Folders: []string{"My_Files"},
 				StartAtLogin: true, CanChangeLogin: true}
 		},
-		SyncNow: func() { clicked <- "sync now" },
-		Pause:   func() { clicked <- "pause" }, Resume: func() { clicked <- "resume" },
+		OpenWindow: func(token string) { clicked <- "window " + token },
+		SyncNow:    func() { clicked <- "sync now" },
+		Pause:      func() { clicked <- "pause" }, Resume: func() { clicked <- "resume" },
 		OpenLog:         func() { clicked <- "log" },
 		SetStartAtLogin: func(on bool) { clicked <- map[bool]string{true: "login on", false: "login off"}[on] },
 	}
@@ -129,6 +130,12 @@ func TestTrayItem(t *testing.T) {
 		if err := menu.Call(menuIface+".Event", 0, id, "clicked", dbus.MakeVariant(int32(0)), uint32(0)).Err; err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	icon.Call(sniIface+".ProvideXdgActivationToken", 0, "tok")
+	icon.Call(sniIface+".Activate", 0, int32(1), int32(1))
+	if got := receive(t, clicked, "a left click"); got != "window tok" {
+		t.Errorf("a left click did %q, want %q", got, "window tok")
 	}
 
 	rev, items := layout()

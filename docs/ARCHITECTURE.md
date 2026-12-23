@@ -174,6 +174,17 @@ unsynced-files list), `Holding` (Windows only: the reason to hold, or ""),
 window on a locked thread, answering `WM_QUERYENDSESSION` with
 `ShutdownBlockReasonCreate`. Sleep is never touched.
 
+### `internal/window` and the CloudSync window
+
+`page.html` draws the window; `window_linux.go` shows it with WebKitGTK. The
+page gets data through `update(...)`/`done(...)` and reports clicks with a
+script message; file names are only ever set as text. `cloudsync window`
+(`cmd/cloudsync/window.go`) polls `status.json`, whose `issues` and `recent`
+`run` keeps for it, and passes a choice to `run` over the session bus
+(`Decide`). `daemon.decide` in `decide.go` checks the files are the ones the
+owner saw and then renames and trashes them like the owner would, so the
+normal pass syncs the result.
+
 ### `internal/notify`
 
 Desktop notifications with no repeats: the same key and text at most once

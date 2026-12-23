@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -37,24 +35,8 @@ func showFiles(paths []string, token string) error {
 	return openPath(filepath.Dir(paths[0]), token)
 }
 
-// openPath opens a file or folder in its usual program. The program gets a
-// systemd scope of its own: as a child of CloudSync's service it would be
-// closed, with whatever is unsaved in it, when CloudSync stops.
-func openPath(path, token string) error {
-	args := []string{"xdg-open", path}
-	if _, err := exec.LookPath("systemd-run"); err == nil {
-		args = append([]string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "--"}, args...)
-	}
-	cmd := exec.Command(args[0], args[1:]...)
-	if token != "" {
-		cmd.Env = append(os.Environ(), "XDG_ACTIVATION_TOKEN="+token, "DESKTOP_STARTUP_ID="+token)
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go cmd.Wait()
-	return nil
-}
+// openPath opens a file, folder or web address in its usual program.
+func openPath(path, token string) error { return launchApp(token, "xdg-open", path) }
 
 // showLog saves the end of the sync's journal as a text file and opens it.
 func showLog(token string) error {

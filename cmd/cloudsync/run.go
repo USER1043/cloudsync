@@ -67,6 +67,10 @@ type daemon struct {
 	pauseAsked bool               // a pause is in ctl, not yet taken from it
 	paused     bool               // the owner paused syncing; used only by the catch-up and the live loop
 
+	decideMu sync.Mutex      // one choice by the owner at a time
+	askMu    sync.Mutex      // guards asked
+	asked    map[string]bool // conflicts with a question on screen, by askKey
+
 	runPass func(ctx context.Context, settleFor time.Duration) (soon, failed bool, err error) // pass; tests replace it
 
 	failing atomic.Bool // the last pass failed; Windows doesn't hold a shutdown for it
@@ -155,7 +159,7 @@ func runRun(ctx context.Context, args []string) error {
 		// `cloudsync stop` and `update` on Windows; Linux uses SIGTERM.
 		watchStopRequests(ctx, p, stop)
 		// The tray's Sync now, Pause and Resume.
-		watchControl(ctx, p, dm.control)
+		watchControl(ctx, p, dm.control, dm.decide)
 	}
 	// On Windows the tray process shows the notifications, from the
 	// warnings kept in the status file.
@@ -284,11 +288,13 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 		n := ev.Local + ev.Remote
 		dm.alert(dm.showingHeld(notify.Message{Key: key, Title: "Deletes held for your review", Critical: true,
 			Body: fmt.Sprintf("%s in %s. Run `cloudsync deletes` to approve or cancel.", count(n, "file", "files"), root)}))
+		dm.st.setIssues(key, []issue{{Kind: issueHeld, Root: root, Count: n}})
 	} else if err == nil {
 		dm.resolve(key)
+		dm.st.setIssues(key, nil)
 	}
 
-	if c := res.Conflicted; len(c) > 0 {
+	if c := res.Conflicted; len(c) > 0 && !dm.ask(root, c) {
 		body := named(c, "file", root) + ". Your version is the \"(conflict ...)\" copy; delete the one you don't want."
 		groups := make([][]string, len(c))
 		if local, err := dm.localPath(root); err == nil {
@@ -306,8 +312,18 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 			failed = append(failed, s.Issue)
 		}
 	}
+	issues := make([]issue, len(failed))
+	for i, f := range failed {
+		issues[i] = issue{Kind: issueFailed, Root: root, Rel: f.Rel, Reason: f.Reason}
+		for _, s := range dm.stuck[root] {
+			if s.Rel == f.Rel {
+				issues[i].DriveID = s.driveID
+			}
+		}
+	}
 	if len(failed) == 0 {
 		dm.resolve(key)
+		dm.st.setIssues(key, nil)
 		return
 	}
 	lines, rels := make([]string, len(failed)), make([]string, len(failed))
@@ -319,6 +335,7 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 		if w, ok := dm.st.find(key); !ok || w.Body != msg.Body {
 			dm.alert(msg)
 		}
+		dm.st.setIssues(key, issues)
 		return
 	}
 	// When Drive is out of reach every file fails; that is trouble's to
@@ -328,6 +345,7 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 	if ctx.Err() != nil || dm.d.Ping(pctx) != nil {
 		return
 	}
+	dm.st.setIssues(key, issues)
 	dm.alert(msg)
 }
 
@@ -484,6 +502,7 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 		return nil, err
 	}
 	start := time.Now()
+	l.synced = func(rel string, op reconcile.Op) { dm.st.synced(root.Name, rel, op) }
 	res, err := runLater(ctx, dm.log, l, dm.d, db)
 	if err != nil {
 		return nil, err
@@ -504,6 +523,7 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 			return nil, err
 		}
 	}
+	dm.ask(root.Name, res.Conflicted)
 	reminded := dm.remind(root.Name, open, true)
 	if len(res.Failed) > 0 {
 		dm.logf("%s: %s could not be synced (listed above); CloudSync tries again at the next start, or run `cloudsync sync`.",
@@ -877,6 +897,7 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 		dm.st.set("uploading", count(n, "change", "changes"))
 	}
 	start := time.Now()
+	l.synced = func(rel string, op reconcile.Op) { dm.st.synced(s.root.Name, rel, op) }
 	res, err := runLater(ctx, dm.log, l, dm.d, db)
 	s.lookFirst = err != nil || len(res.Failed) > 0
 	if err != nil {

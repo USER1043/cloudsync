@@ -74,6 +74,10 @@ type Options struct {
 	// Result.Failed and the log, such as plain words for a network error.
 	Explain func(error) string
 
+	// Synced, if set, is called after each file that was transferred, moved or
+	// trashed. Calls never overlap.
+	Synced func(rel string, op reconcile.Op)
+
 	// Progress, if set, is called when transfers start, as bytes move (at
 	// most every 200ms) and after each transfer finishes. Calls never overlap.
 	Progress func(Progress)
@@ -517,6 +521,9 @@ func (s *run) do(a reconcile.Action) {
 		s.res.TrashedInDrive++
 	}
 	s.res.Bytes += n
+	if s.opt.Synced != nil {
+		s.opt.Synced(a.Rel, did)
+	}
 	fmt.Fprintf(s.opt.Log, "[%d/%d] %-8s %s\n", s.done, s.total, verb(reconcile.Action{Op: did, DriveID: a.DriveID}), a.Rel)
 }
 
@@ -863,7 +870,7 @@ func (s *run) conflictName(rel string) string {
 	}
 }
 
-var conflictCopy = regexp.MustCompile(`^(.*) \(conflict [^()]+ \d{4}-\d{2}-\d{2} \d{4}\)(?: \d+)?(\.[^./]*)?$`)
+var conflictCopy = regexp.MustCompile(`^(.*) \(conflict ([^()]+) \d{4}-\d{2}-\d{2} \d{4}\)(?: \d+)?(\.[^./]*)?$`)
 
 // ConflictOriginal returns the path of the file that rel is a conflict copy
 // of, going by its name (see conflictName), and whether it is one.
@@ -872,7 +879,17 @@ func ConflictOriginal(rel string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	return m[1] + m[2], true
+	return m[1] + m[3], true
+}
+
+// ConflictLabel returns the OS that the conflict copy rel was made on, and
+// whether it is one.
+func ConflictLabel(rel string) (string, bool) {
+	m := conflictCopy.FindStringSubmatch(rel)
+	if m == nil {
+		return "", false
+	}
+	return m[2], true
 }
 
 // abs returns the local path of the true path rel. A new name must have been

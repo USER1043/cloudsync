@@ -171,6 +171,10 @@ func (o openIssues) messages(root string) []notify.Message {
 // remind takes down the reminders of root whose issues are over and, if
 // show is set, shows the others. It reports whether all of those were shown.
 func (dm *daemon) remind(root string, o openIssues, show bool) bool {
+	dm.noteIssues(root, o)
+	dm.settleAsked(root, o.conflicts)
+	// The ones with a question of their own aren't repeated here.
+	o.conflicts = slices.DeleteFunc(slices.Clone(o.conflicts), func(rel string) bool { return dm.isAsked(root, rel) })
 	ok := true
 	var conflicts, renamed [][]string
 	for _, rel := range o.conflicts {

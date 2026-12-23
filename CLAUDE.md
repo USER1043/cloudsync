@@ -39,6 +39,8 @@ Replace this section when it changes; don't add to it.
   tray`) that manages the sync; built and smoke-tested, not yet checked by eye.
 - Rename detection, start-up reminders, the Linux tray icon and instant pause
   are installed on Fedora, not yet on Windows.
+- The CloudSync window (left click on the tray icon) is built for Fedora only;
+  Windows is `ISSUES.md` #22 and #24.
 - What comes next is listed in `ISSUES.md` under "Next steps".
 
 ## Build and test

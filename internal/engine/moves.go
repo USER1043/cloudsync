@@ -139,6 +139,9 @@ func (s *run) moveDone(a reconcile.Action, err error) bool {
 		fmt.Fprintf(s.opt.Log, "FAILED %v %s: %s\n", a.Op, name, reason)
 		return false
 	}
+	if s.opt.Synced != nil {
+		s.opt.Synced(a.Rel, a.Op)
+	}
 	if a.Op == reconcile.MoveLocal {
 		s.res.Moved++
 		fmt.Fprintf(s.opt.Log, "moved here %s\n", name)

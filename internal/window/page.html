@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>CloudSync</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f8; --card: #ffffff; --line: #d9dde1; --text: #1f2529; --dim: #5d676f;
+  --accent: #1f6fb8; --on-accent: #ffffff;
+  --ok: #2b8a4b; --busy: #1f6fb8; --attention: #a86200; --error: #c0342b; --paused: #6b757d; --stopped: #6b757d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1d2124; --card: #282d31; --line: #3c4348; --text: #eceff1; --dim: #a3adb4;
+    --accent: #6cb2ee; --on-accent: #10202d;
+    --ok: #63c583; --busy: #6cb2ee; --attention: #f0ad4e; --error: #f27d74; --paused: #a3adb4; --stopped: #a3adb4;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, sans-serif; cursor: default; user-select: none; }
+header { display: flex; align-items: center; gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
+header svg { flex: none; width: 32px; height: 32px; }
+h1 { margin: 0; font-size: 16px; font-weight: 600; }
+header p { margin: 0; color: var(--dim); font-size: 13px; }
+main { flex: 1; overflow-y: auto; padding: 4px 16px 16px; }
+h2 { margin: 16px 0 8px; font-size: 13px; font-weight: 600; color: var(--dim); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 8px; }
+.name { font-weight: 600; overflow-wrap: anywhere; }
+.where { color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.why { margin: 4px 0 0; overflow-wrap: anywhere; }
+.version { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.version:first-of-type { margin-top: 4px; }
+.version b { font-weight: 600; }
+.version span { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.version div { min-width: 0; overflow-wrap: anywhere; }
+.tag { color: var(--ok) !important; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; }
+button:hover:enabled { border-color: var(--accent); }
+button:active:enabled { background: var(--line); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .5; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+li:last-child { border: 0; }
+li .file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li .what { flex: none; color: var(--dim); font-size: 12px; }
+.empty { color: var(--dim); margin: 0; }
+#notice { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--attention); border-radius: 8px; }
+footer { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><path id="cloud" d="M9 26a7 7 0 0 1-1-13.9A9 9 0 0 1 25 14a6 6 0 0 1-1 12z"/></svg>
+  <div><h1 id="state">CloudSync</h1><p id="detail"></p></div>
+</header>
+<main>
+  <p id="notice" role="alert" hidden></p>
+  <section id="needs" hidden><h2>Needs you</h2><div id="issues"></div></section>
+  <section><h2>Recent</h2><ul id="recent"></ul></section>
+</main>
+<footer id="actions"></footer>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let view = null;
+let busy = "";       // the issue being worked on
+let confirming = ""; // the held deletes whose approval waits for a second click
+
+const post = text => {
+  if (window.webkit && webkit.messageHandlers && webkit.messageHandlers.cloudsync) webkit.messageHandlers.cloudsync.postMessage(text);
+  else if (window.chrome && chrome.webview) chrome.webview.postMessage(text);
+};
+const send = msg => post(JSON.stringify(msg));
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text; // never HTML: file names go here
+  return e;
+}
+function button(label, onclick, main, off) {
+  const b = el("button", main ? "main" : "", label);
+  b.onclick = onclick;
+  b.disabled = !!off;
+  return b;
+}
+function split(rel) {
+  const i = rel.lastIndexOf("/");
+  return i < 0 ? ["", rel] : [rel.slice(0, i), rel.slice(i + 1)];
+}
+function size(n) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i && n < 100 ? n.toFixed(1) : Math.round(n)) + " " + units[i];
+}
+function date(iso) {
+  const d = new Date(iso), now = new Date();
+  const time = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  if (d.toDateString() === now.toDateString()) return "today " + time;
+  const opt = {day: "numeric", month: "short"};
+  if (d.getFullYear() !== now.getFullYear()) opt.year = "numeric";
+  return d.toLocaleDateString([], opt) + " " + time;
+}
+function ago(iso) {
+  const min = Math.floor((Date.now() - new Date(iso)) / 60000);
+  if (min < 1) return "just now";
+  if (min < 60) return min + " min ago";
+  if (min < 24 * 60) return Math.floor(min / 60) + " h ago";
+  return date(iso);
+}
+const id = i => [i.kind, i.root, i.rel || ""].join("\n");
+
+function act(issue, msg) {
+  busy = id(issue);
+  notice("");
+  send(Object.assign({kind: issue.kind, root: issue.root, rel: issue.rel || ""}, msg));
+  draw();
+}
+
+function versions(card, i, off) {
+  const newest = Math.max(...i.versions.map(v => new Date(v.modTime)));
+  const same = i.versions.every(v => +new Date(v.modTime) === newest);
+  for (const v of i.versions.slice().reverse()) { // this computer's first
+    const row = el("div", "version"), text = el("div");
+    text.append(el("b", "", v.label));
+    if (i.versions.length > 2 || i.kind === "renamed") text.append(el("div", "where", split(v.rel)[1]));
+    const line = el("div");
+    line.append(el("span", "", date(v.modTime) + ", " + size(v.size)));
+    if (!same && +new Date(v.modTime) === newest) line.append(el("span", "tag", "  newer"));
+    text.append(line);
+    row.append(text, button("Keep this one", () => act(i, {op: "decide", keep: v.rel, seen: i.versions}), false, off));
+    card.append(row);
+  }
+}
+
+function issueCard(i) {
+  const card = el("div", "card"), row = el("div", "buttons");
+  const off = busy !== "" || !view.running;
+  const [dir, name] = split(i.rel || "");
+  if (i.kind === "held") {
+    const n = i.count === 1 ? "1 file was deleted" : i.count + " files were deleted";
+    card.append(el("div", "name", n + " at once"), el("p", "why", "CloudSync is waiting, in case that was a mistake."));
+    if (confirming === id(i)) {
+      row.append(button("Yes, move them to the trash", () => { confirming = ""; act(i, {op: "approve"}); }, true, off),
+        button("Cancel", () => { confirming = ""; draw(); }));
+    } else {
+      row.append(button("Put them back", () => act(i, {op: "cancel"}), false, off),
+        button("Delete them", () => { confirming = id(i); draw(); }, false, off));
+    }
+    row.append(button("Show list", () => send({op: "held"})));
+  } else {
+    card.append(el("div", "name", name));
+    if (dir) card.append(el("div", "where", dir));
+    if (i.kind === "conflict") {
+      card.append(el("p", "why", "Edited in two places. The version you don't keep goes to the trash."));
+      versions(card, i, off);
+      row.append(button("Keep " + (i.versions.length > 2 ? "all" : "both"), () => act(i, {op: "decide", keep: "", seen: i.versions}), false, off),
+        button("Open " + (i.versions.length > 2 ? "all" : "both"), () => send({op: "open", kind: i.kind, root: i.root, rel: i.rel})));
+    } else if (i.kind === "renamed") {
+      card.append(el("p", "why", "Renamed in two places. Keep one, or rename either in the folder to keep both."));
+      versions(card, i, off);
+    } else {
+      card.append(el("p", "why", i.reason));
+    }
+    if (i.driveID) row.append(button("Open in Drive", () => send({op: "drive", kind: i.kind, root: i.root, rel: i.rel})));
+    row.append(button("Show in folder", () => send({op: "show", kind: i.kind, root: i.root, rel: i.rel})));
+  }
+  if (busy === id(i)) card.append(el("p", "why", "Working…"));
+  card.append(row);
+  return card;
+}
+
+function draw() {
+  if (!view) return;
+  $("state").textContent = view.title;
+  $("detail").textContent = view.detail;
+  $("detail").hidden = !view.detail;
+  $("cloud").style.fill = "var(--" + view.colour + ")";
+  $("needs").hidden = !view.issues.length;
+  $("issues").replaceChildren(...view.issues.map(issueCard));
+  $("recent").replaceChildren(...view.recent.map(r => {
+    const li = el("li"), f = el("span", "file", split(r.rel)[1]);
+    f.title = r.rel;
+    li.append(f, el("span", "what", r.what + ", " + ago(r.at)));
+    return li;
+  }));
+  if (!view.recent.length) $("recent").replaceChildren(el("p", "empty", "Files appear here as they sync."));
+  const bar = [];
+  if (view.running) {
+    bar.push(button("Sync now", () => send({op: "syncnow"})));
+    bar.push(view.paused ? button("Resume", () => send({op: "resume"}), true) : button("Pause", () => send({op: "pause"})));
+  } else {
+    bar.push(button("Start sync", () => send({op: "start"}), true));
+  }
+  bar.push(button("Open folder", () => send({op: "folder"})), button("Open log", () => send({op: "log"})));
+  $("actions").replaceChildren(...bar);
+}
+function notice(text) {
+  $("notice").textContent = text;
+  $("notice").hidden = !text;
+}
+
+// Called by CloudSync.
+function update(v) { v.issues = v.issues || []; v.recent = v.recent || []; view = v; draw(); }
+function done(error) { busy = ""; notice(error || ""); draw(); }
+
+setInterval(() => { if (!busy && !document.activeElement.matches("button")) draw(); }, 30000);
+document.addEventListener("keydown", e => { if (e.key === "Escape") send({op: "close"}); });
+document.addEventListener("contextmenu", e => e.preventDefault());
+post("ready");
+</script>
+</body>
+</html>
