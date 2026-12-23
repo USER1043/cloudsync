@@ -187,8 +187,13 @@ func runRun(ctx context.Context, args []string) error {
 		if classify(err) == kindSignIn {
 			msg += ", then `cloudsync start`"
 		}
-		dm.st.set("stopped: needs you", msg)
-		dm.alert(notify.Message{Key: "stopped", Title: "CloudSync stopped syncing", Body: msg, Critical: true})
+		dm.st.set(stateNeedsYou, msg)
+		stopped := notify.Message{Key: stoppedKey, Title: "CloudSync stopped syncing", Body: msg, Critical: true}
+		if p, perr := place(); perr == nil && canShow && hasTray && trayIsRunning(p.stateDir) {
+			dm.st.warn(stopped) // the tray shows it, and is still there for a click
+		} else {
+			dm.alert(stopped)
+		}
 	default:
 		dm.st.set("stopped", describe(err))
 	}
@@ -223,16 +228,16 @@ func (dm *daemon) trouble(err error) {
 		dm.st.set("slowed down by Google", msg)
 	case kindQuota:
 		dm.st.set("paused: Drive is full", msg)
-		dm.alert(notify.Message{Key: "quota", Title: "Google Drive is full", Body: msg, Critical: true})
+		dm.alert(dm.showingLog(notify.Message{Key: "quota", Title: "Google Drive is full", Body: msg, Critical: true}))
 	case kindOffline:
 		if dm.offlineSince.IsZero() {
 			dm.offlineSince = now
 		}
 		dm.st.set("offline", msg)
 		if d := now.Sub(dm.offlineSince); d >= offlineNotice {
-			dm.alert(notify.Message{Key: "offline", Title: "CloudSync can't reach Google Drive",
+			dm.alert(dm.showingLog(notify.Message{Key: "offline", Title: "CloudSync can't reach Google Drive",
 				Body: fmt.Sprintf("Not since %s (%s). Changes made here are kept and sync once the connection is back.",
-					dm.offlineSince.Format("15:04"), msg)})
+					dm.offlineSince.Format("15:04"), msg)}))
 		}
 	default:
 		if dm.troubleSince.IsZero() {
@@ -242,8 +247,8 @@ func (dm *daemon) trouble(err error) {
 		var rm *localfs.RootMissingError
 		if errors.As(err, &rm) {
 			dm.st.set("folder not found", msg)
-			dm.alert(notify.Message{Key: "trouble", Title: "CloudSync can't find your synced folder",
-				Body: msg + ". CloudSync keeps trying."})
+			dm.alert(dm.showingLog(notify.Message{Key: "trouble", Title: "CloudSync can't find your synced folder",
+				Body: msg + ". CloudSync keeps trying."}))
 			return
 		}
 		title := "CloudSync keeps failing"
@@ -254,7 +259,7 @@ func (dm *daemon) trouble(err error) {
 			dm.st.set("failing", msg)
 		}
 		if now.Sub(dm.troubleSince) >= troubleNotice {
-			dm.alert(notify.Message{Key: "trouble", Title: title, Body: msg + ". CloudSync keeps trying."})
+			dm.alert(dm.showingLog(notify.Message{Key: "trouble", Title: title, Body: msg + ". CloudSync keeps trying."}))
 		}
 	}
 }
@@ -278,9 +283,9 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 		if n == 1 {
 			verb = "is"
 		}
-		dm.alert(notify.Message{Key: key, Title: "Deletes held for your review", Critical: true,
+		dm.alert(dm.showingHeld(notify.Message{Key: key, Title: "Deletes held for your review", Critical: true,
 			Body: fmt.Sprintf("%s deleted at once in %s %s waiting for your answer. Run `cloudsync deletes` to review, "+
-				"then approve or cancel.", count(n, "file", "files"), root, verb)})
+				"then approve or cancel.", count(n, "file", "files"), root, verb)}))
 	} else if err == nil {
 		dm.resolve(key)
 	}
@@ -292,7 +297,13 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 			body = fmt.Sprintf("%s were changed both here and in Drive: %s. Your version of each is next to it as a "+
 				"\"(conflict %s ...)\" copy; compare them and delete the ones you don't want.", count(len(c), "file", "files"), listed(c, 3), osLabel())
 		}
-		dm.alert(notify.Message{Key: "conflict:" + root, Title: "Edited in two places: both versions kept", Body: body})
+		groups := make([][]string, len(c))
+		if local, err := dm.localPath(root); err == nil {
+			for i, rel := range c {
+				groups[i] = withCopies(local, rel)
+			}
+		}
+		dm.alert(dm.showing(notify.Message{Key: "conflict:" + root, Title: "Edited in two places: both versions kept", Body: body}, root, 2, groups))
 	}
 
 	key = "failed:" + root
@@ -307,12 +318,12 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 	if ctx.Err() != nil || dm.d.Ping(pctx) != nil {
 		return
 	}
-	lines := make([]string, len(res.Failed))
+	lines, rels := make([]string, len(res.Failed)), make([]string, len(res.Failed))
 	for i, f := range res.Failed {
-		lines[i] = f.Rel + ": " + f.Reason
+		lines[i], rels[i] = f.Rel+": "+f.Reason, f.Rel
 	}
-	dm.alert(notify.Message{Key: key, Title: "Some files can't be synced",
-		Body: listed(lines, 3) + ". CloudSync keeps trying."})
+	dm.alert(dm.showing(notify.Message{Key: key, Title: "Some files can't be synced",
+		Body: listed(lines, 3) + ". CloudSync keeps trying."}, root, 1, each(rels)))
 }
 
 // listed joins up to n items, then says how many more there are.
@@ -773,9 +784,9 @@ func (dm *daemon) warnStale(ctx context.Context, root config.Root, metaID string
 		if len(stale) == 0 {
 			continue
 		}
-		paths := make([]string, len(stale))
+		paths, rels := make([]string, len(stale)), make([]string, len(stale))
 		for i, f := range stale {
-			paths[i] = f.Path
+			paths[i], rels[i] = f.Path, f.Path
 			if f.Deleted {
 				paths[i] += " (deleted there)"
 			}
@@ -790,11 +801,11 @@ func (dm *daemon) warnStale(ctx context.Context, root config.Root, metaID string
 		dm.logf("%s: WARNING: %s shut down on %s before uploading %s, so these are missing or out of date here until it "+
 			"next starts online (editing them here first leaves conflict copies to sort out): %s",
 			root.Name, who, p.At.Local().Format("2 Jan 15:04"), count(len(stale), "change", "changes"), strings.Join(paths, ", "))
-		dm.alert(notify.Message{Key: "stale:" + root.Name + ":" + p.Computer, Critical: true,
+		dm.alert(dm.showing(notify.Message{Key: "stale:" + root.Name + ":" + p.Computer, Critical: true,
 			Title: who + " didn't upload everything",
 			Body: fmt.Sprintf("It shut down on %s before uploading %s, so these are missing or out of date here: %s. "+
 				"They arrive when it next starts online; editing them here first leaves conflict copies.",
-				p.At.Local().Format("2 Jan 15:04"), count(len(stale), "change", "changes"), listed(paths, 5))})
+				p.At.Local().Format("2 Jan 15:04"), count(len(stale), "change", "changes"), listed(paths, 5))}, root.Name, 1, each(rels)))
 	}
 }
 

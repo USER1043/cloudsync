@@ -12,7 +12,7 @@ import (
 	"github.com/USER1043/cloudsync/internal/reconcile"
 )
 
-func (f *liveFixture) open(blocked ...string) openIssues {
+func (f *liveFixture) open(blocked ...blockedItem) openIssues {
 	f.t.Helper()
 	scan, err := localfs.Scan(f.local, f.m, nil)
 	if err != nil {

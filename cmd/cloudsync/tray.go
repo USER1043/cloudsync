@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -117,6 +118,10 @@ func runTray(ctx context.Context, args []string) error {
 	t.log("Tray started (%s).", buildVersion())
 
 	t.sys.watchExit(ctx, t.close)
+	if !trayOwnsNotices {
+		// Why an earlier sync stopped was shown then.
+		warningDiff(t.shown, readStatus(p.stateDir).Warnings)
+	}
 	if trayStartsSync {
 		t.startSync()
 	}
@@ -152,21 +157,43 @@ func (t *trayApp) poll() {
 	st, running := readStatus(t.p.stateDir), runIsRunning(t.p.stateDir)
 	t.notes.SetState(trayState(st, running), statusLine(st, running))
 	if !trayOwnsNotices {
+		// The sync shows its own, except the one that says why it stopped:
+		// a click on it needs a process that is still there.
+		var stopped []warning
+		if !running && st.State == stateNeedsYou {
+			stopped = slices.DeleteFunc(st.Warnings, func(w warning) bool { return w.Key != stoppedKey })
+		}
+		t.showWarnings(stopped)
 		return
 	}
 
 	// A status file left by a sync that has since exited holds old warnings,
 	// except the one that says why it stopped.
 	warnings := st.Warnings
-	if !running && st.State != "stopped: needs you" {
+	if !running && st.State != stateNeedsYou {
 		warnings = nil
 	}
+	t.showWarnings(warnings)
+}
+
+// showWarnings shows the warnings that are new since the last call, and takes
+// down those that are gone.
+func (t *trayApp) showWarnings(warnings []warning) {
 	fresh, gone := warningDiff(t.shown, warnings)
 	for _, key := range gone {
 		t.notes.Clear(key)
 	}
 	for _, w := range fresh {
-		if _, err := t.notes.Send(w.message()); err != nil {
+		m := w.message()
+		if canShow && w.Key == stoppedKey {
+			m.Action = openLogLabel
+			m.Open = func(token string) {
+				if err := showLog(token); err != nil {
+					t.log("Couldn't open the log: %v", err)
+				}
+			}
+		}
+		if _, err := t.notes.Send(m); err != nil {
 			t.log("Couldn't show a notification: %v", err)
 		}
 	}

@@ -33,6 +33,12 @@ type Message struct {
 	// Critical marks something only the owner can sort out: it stays on
 	// screen until dismissed, where the system allows that.
 	Critical bool
+
+	// Open is called when the owner clicks the notification or its button,
+	// which is labelled Action. The token, which may be empty, lets the
+	// program it opens come to the front. Linux only so far.
+	Action string
+	Open   func(token string)
 }
 
 // Notifier shows Messages. A nil *Notifier shows nothing, so callers can

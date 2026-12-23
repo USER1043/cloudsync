@@ -190,7 +190,11 @@ and change one only after discussing it. Problems and open work are in
   conflict is over once the file or its copy is deleted or renamed; an item
   that can't sync, once it is fixed or in `.cloudsyncignore`. Links, and
   files in git repos, over the size limit or ignored, are not issues.
-- **Linux:** freedesktop notifications on the session bus, from `run`.
+- **A click on a notification opens what it is about** (owner, 2026-12-23):
+  the files, the held deletes or the log. It only shows things; it never
+  deletes or picks a version. Linux first; Windows is `ISSUES.md` #22.
+- **Linux:** freedesktop notifications on the session bus, from `run`; the
+  tray shows only why the sync stopped, as `run` is gone by then.
   **Windows:** the tray process shows balloons for the warnings `run` keeps
   in `status.json` (it has no icon of its own), and takes them down when
   the warning is gone.

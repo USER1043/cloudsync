@@ -63,6 +63,7 @@ In this order. Discuss the design with the owner before coding.
 | 19 | Start-up took 2 to 3 minutes | fixed; measured on Fedora |
 | 20 | The last upload at a stop or shutdown failed when the sign-in needed renewing | fixed; unit-tested, not yet seen live |
 | 21 | Google won't let a file it flags as malware or spam be downloaded | open; the owner decides about the file |
+| 22 | Clicking a notification does nothing | fixed on Linux; open on Windows |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -459,3 +460,21 @@ In this order. Discuss the design with the owner before coding.
 - **Next:** the owner looks at the file in Drive and removes or replaces it.
   Drive's API can download such a file when told the risk is accepted
   (`acknowledgeAbuse`); CloudSync doesn't do that on its own.
+
+## 22. Clicking a notification does nothing
+
+- **Found:** 2026-12-23, by the owner: a click on a reminder was expected to
+  open the folder and show the problem.
+- **Cause:** notifications were sent without any action.
+- **Fix (Linux):** a click, or the notification's button, opens what it is
+  about: the files selected in the file manager, the list of held deletes, or
+  the log (`show.go`, `Message.Open`). With several files it shows the first
+  one that is still a problem. Reminders stay on screen after a click.
+  "CloudSync stopped syncing" is shown by the tray, since the sync has exited.
+- **Still open (Windows):** a click on a balloon still does nothing. The tray
+  process shows the warnings from `status.json`, which holds only their text.
+  To do: keep what to open (kind, root, paths) in `status.json`; handle
+  `NIN_BALLOONUSERCLICK` in `notify_windows.go`; implement `show_other.go` for
+  Windows with `explorer.exe /select,<path>` (it selects one file only) and
+  the log file; map paths through `winname`, as names there can be stand-ins.
+  Balloons have no buttons.

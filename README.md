@@ -220,6 +220,11 @@ starts, until you've made it. For a file edited in two places, compare it
 with its `(conflict ...)` copy, then delete the one you don't want, or
 rename the copy to keep both; no command is needed.
 
+On Linux, click a notification (or its button) to see what it is about: the
+files, selected in your file manager, the list of held deletes, or the log.
+With several files it shows the first that still needs you; click again after
+dealing with it. A click never changes anything. (Not on Windows yet.)
+
 Otherwise the same message isn't repeated within an hour, and warnings
 disappear once their problem is gone. `cloudsync status` lists recent ones.
 

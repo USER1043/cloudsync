@@ -180,7 +180,7 @@ Desktop notifications with no repeats: the same key and text at most once
 an hour; a new message replaces its key's last one; `Clear` when the
 problem is gone; a nil `*Notifier` is a no-op. Linux:
 `org.freedesktop.Notifications` on the session bus (critical ones stay
-until dismissed), and in `tray_linux.go` a StatusNotifierItem icon with a
+until dismissed; a click runs `Message.Open`, set in `cmd/cloudsync/show.go`), and in `tray_linux.go` a StatusNotifierItem icon with a
 dbusmenu menu, tested on a private `dbus-daemon`. Windows: a tray icon (`Shell_NotifyIconW`) on a hidden
 window; balloons show as notifications. The icon also has a right/left-click
 menu (`menu.go`: `Controls`, `Snapshot`, the pure `buildMenu` and

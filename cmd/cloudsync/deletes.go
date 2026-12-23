@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/USER1043/cloudsync/internal/reconcile"
 )
@@ -49,53 +48,11 @@ func runDeletes(ctx context.Context, args []string) error {
 	w := os.Stdout
 
 	if decision == reconcile.Undecided {
-		db, err := peekState()
-		if err != nil {
-			return err
-		}
-		if db == nil {
-			fmt.Fprintln(w, "No deletes are waiting for you.")
-			return nil
-		}
-		defer db.Close()
 		limit := listLimit
 		if *all {
 			limit = -1
 		}
-		any := false
-		for _, root := range e.cfg.Roots {
-			ev, items, ok, err := db.PendingDeletes(ctx, root.Name)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				continue
-			}
-			any = true
-			fmt.Fprintf(w, "\n== %s: %d deletes held on %s since %s\n", root.Name, ev.Local+ev.Remote, ev.OS,
-				time.Unix(ev.At, 0).Format("2006-01-02 15:04"))
-			var here, drive []string
-			for _, it := range items {
-				rel := it.Rel
-				if it.Dir {
-					rel += "/"
-				}
-				if it.Here {
-					here = append(here, rel)
-				} else {
-					drive = append(drive, rel)
-				}
-			}
-			printList(w, "Deleted in Drive; would move to "+trashName()+" here", here, limit)
-			printList(w, "Deleted here; would move to Drive's trash", drive, limit)
-		}
-		if !any {
-			fmt.Fprintln(w, "No deletes are waiting for you.")
-			return nil
-		}
-		fmt.Fprintf(w, "\nTo let them go ahead: cloudsync deletes approve\nTo put the files back instead: cloudsync deletes cancel\n"+
-			"Either way, everything else is synced at the same time.\n")
-		return nil
+		return listHeld(ctx, w, e.cfg.Roots, limit)
 	}
 
 	m, err := matcher(e.cfg)

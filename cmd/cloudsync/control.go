@@ -26,6 +26,13 @@ const (
 // statePaused is runStatus.State while the owner has paused syncing.
 const statePaused = "paused by you"
 
+// stateNeedsYou is runStatus.State after the sync stopped for something only
+// the owner can fix; the warning under stoppedKey says what.
+const (
+	stateNeedsYou = "stopped: needs you"
+	stoppedKey    = "stopped"
+)
+
 const trayLockFile = "tray.lock"
 
 // lockTray takes the lock that marks `cloudsync tray` as running, so a second

@@ -1,0 +1,74 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/USER1043/cloudsync/internal/config"
+	"github.com/USER1043/cloudsync/internal/notify"
+)
+
+// A click shows the first problem that is still there, so the owner can work
+// through a list.
+func TestToShow(t *testing.T) {
+	f := newLiveFixture(t)
+	const c1, c2 = "D/a (conflict Linux 2026-10-27 1432).txt", "b (conflict Linux 2026-10-27 1432).txt"
+	for _, rel := range []string{"D/a.txt", c1, "b.txt", c2} {
+		f.write(rel, "x", f.old)
+	}
+	o := f.open()
+	var groups [][]string
+	for _, rel := range o.conflicts {
+		g := append([]string{rel}, o.copies[rel]...)
+		groups = append(groups, g)
+		if got := withCopies(f.local, rel); !slices.Equal(got, g) {
+			t.Errorf("withCopies(%q) = %q, want %q", rel, got, g)
+		}
+	}
+	check := func(when string, need int, groups [][]string, want ...string) {
+		t.Helper()
+		for i := range want {
+			want[i] = filepath.Join(f.local, want[i])
+		}
+		if got := toShow(f.local, need, groups); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+	check("two conflicts", 2, groups, "D/a.txt", c1)
+	os.Remove(filepath.Join(f.local, c1))
+	check("one decided", 2, groups, "b.txt", c2)
+	os.Remove(filepath.Join(f.local, "b.txt"))
+	check("all decided", 2, groups, "D")
+	check("not on this computer", 1, each([]string{"D/gone.pdf"}), "D")
+	check("nor its folder", 1, each([]string{"X/Y/gone.pdf"}), "")
+	check("nothing", 1, nil, "")
+}
+
+func TestMessagesCanBeClicked(t *testing.T) {
+	if !canShow {
+		t.Skip("clicks do nothing here yet")
+	}
+	dm := &daemon{cfg: config.Config{Roots: []config.Root{{Name: "R", Path: t.TempDir()}}}}
+	for _, m := range []notify.Message{
+		dm.showing(notify.Message{}, "R", 1, nil), dm.showingLog(notify.Message{}), dm.showingHeld(notify.Message{}),
+	} {
+		if m.Open == nil || m.Action == "" {
+			t.Errorf("message %+v opens nothing", m)
+		}
+	}
+	if m := dm.showing(notify.Message{}, "unknown", 1, nil); m.Open != nil {
+		t.Error("files of an unknown root can be opened")
+	}
+}
+
+func TestListHeld(t *testing.T) {
+	t.Setenv("CLOUDSYNC_STATE_DIR", t.TempDir())
+	roots := []config.Root{{Name: "R"}}
+	var b strings.Builder
+	if err := listHeld(t.Context(), &b, roots, -1); err != nil || !strings.Contains(b.String(), "No deletes are waiting") {
+		t.Errorf("nothing held: %q, %v", b.String(), err)
+	}
+}

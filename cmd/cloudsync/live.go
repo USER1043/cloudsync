@@ -37,8 +37,8 @@ type session struct {
 	// upload that the state DB doesn't know of (engine.Options.LookFirst).
 	lookFirst bool
 
-	blocked  []string // problems the catch-up found that a local scan can't see
-	reminded bool     // the owner has been shown the open issues since the start
+	blocked  []blockedItem // problems the catch-up found that a local scan can't see
+	reminded bool          // the owner has been shown the open issues since the start
 }
 
 // newSession records what the catch-up of in left unsynced: every item of

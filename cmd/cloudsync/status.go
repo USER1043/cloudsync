@@ -286,7 +286,7 @@ func printRootStatus(ctx context.Context, w io.Writer, root config.Root, m *filt
 	}
 	printList(w, "Edited in two places; delete the version you don't want, or rename the \"(conflict ...)\" copy", open.conflicts, -1)
 	printList(w, "Renamed in two places; delete one, or rename either", renamedTwice(open.renamed), -1)
-	printList(w, "Can't sync until renamed, fixed or added to .cloudsyncignore", open.blocked, -1)
+	printList(w, "Can't sync until renamed, fixed or added to .cloudsyncignore", texts(open.blocked), -1)
 	if ev, _, ok, err := db.PendingDeletes(ctx, root.Name); err != nil {
 		return err
 	} else if ok {

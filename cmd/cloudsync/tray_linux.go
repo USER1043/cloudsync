@@ -85,27 +85,22 @@ func (s *systemdUser) setLogin(on bool) error {
 
 func (s *systemdUser) canOpenLog() bool { return true }
 
-// openLog saves the end of the sync's journal as a text file and opens it.
-func (s *systemdUser) openLog() error {
+func (s *systemdUser) openLog() error { return showLog("") }
+
+// saveLog saves the end of the sync's journal as a text file.
+func (s *systemdUser) saveLog() (string, error) {
 	out, err := exec.Command("journalctl", "--user", "-u", s.unit, "-n", "3000", "--no-pager", "-o", "cat").Output()
 	if err != nil {
-		return fmt.Errorf("reading the journal: %w", err)
+		return "", fmt.Errorf("reading the journal: %w", err)
 	}
 	path := filepath.Join(s.p.stateDir, "log.txt")
 	if err := os.WriteFile(path, out, 0o600); err != nil {
-		return err
+		return "", err
 	}
-	return s.open(path)
+	return path, nil
 }
 
-func (s *systemdUser) open(path string) error {
-	cmd := exec.Command("xdg-open", path)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go cmd.Wait()
-	return nil
-}
+func (s *systemdUser) open(path string) error { return openPath(path, "") }
 
 // watchExit isn't needed: systemd stops the tray with SIGTERM.
 func (s *systemdUser) watchExit(context.Context, func()) {}

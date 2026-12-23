@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 
 	"github.com/USER1043/cloudsync/internal/config"
 	"github.com/USER1043/cloudsync/internal/engine"
@@ -24,22 +27,57 @@ const metaRenamedTwice = "renamed_twice:"
 type openIssues struct {
 	conflicts []string                   // files that have a "(conflict ...)" copy next to them
 	renamed   []reconcile.RenameConflict // files that still exist under both their new names
-	blocked   []string                   // what can't sync until renamed, fixed or ignored
+	blocked   []blockedItem              // what can't sync until renamed, fixed or ignored
+
+	copies map[string][]string // the conflict copies of each file in conflicts
+}
+
+// blockedItem is something that can't sync, and how to say so.
+type blockedItem struct{ rel, text string }
+
+func texts(items []blockedItem) []string {
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = it.text
+	}
+	return out
+}
+
+func rels(items []blockedItem) []string {
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = it.rel
+	}
+	return out
+}
+
+// withCopies returns rel and the conflict copies next to it.
+func withCopies(local, rel string) []string {
+	group := []string{rel}
+	dir := path.Dir(rel)
+	entries, _ := os.ReadDir(filepath.Join(local, filepath.FromSlash(dir)))
+	for _, e := range entries {
+		if orig, ok := engine.ConflictOriginal(path.Join(dir, e.Name())); ok && orig == rel {
+			group = append(group, path.Join(dir, e.Name()))
+		}
+	}
+	return group
 }
 
 // findOpen looks for open issues in a scan of root. blocked lists problems
 // the scan can't see, such as duplicate names in Drive.
-func findOpen(ctx context.Context, db *state.DB, root string, scan *localfs.Result, blocked []string) (openIssues, error) {
-	var o openIssues
+func findOpen(ctx context.Context, db *state.DB, root string, scan *localfs.Result, blocked []blockedItem) (openIssues, error) {
+	o := openIssues{copies: map[string][]string{}}
 	have := make(map[string]bool, len(scan.Files))
 	for _, f := range scan.Files {
 		have[f.Rel] = true
 	}
-	seen := make(map[string]bool)
 	for _, f := range scan.Files {
-		if orig, ok := engine.ConflictOriginal(f.Rel); ok && have[orig] && !seen[orig] {
-			seen[orig] = true
-			o.conflicts = append(o.conflicts, orig)
+		if orig, ok := engine.ConflictOriginal(f.Rel); ok && have[orig] {
+			if o.copies[orig] == nil {
+				o.conflicts = append(o.conflicts, orig)
+			}
+			o.copies[orig] = append(o.copies[orig], f.Rel)
 		}
 	}
 	twice, err := loadRenames(ctx, db, root)
@@ -55,10 +93,10 @@ func findOpen(ctx context.Context, db *state.DB, root string, scan *localfs.Resu
 	return o, nil
 }
 
-func describeIssues(prefix string, list []filter.Issue) []string {
-	var out []string
+func describeIssues(prefix string, list []filter.Issue) []blockedItem {
+	var out []blockedItem
 	for _, is := range list {
-		out = append(out, prefix+is.Rel+": "+is.Reason)
+		out = append(out, blockedItem{is.Rel, prefix + is.Rel + ": " + is.Reason})
 	}
 	return out
 }
@@ -126,7 +164,7 @@ func (o openIssues) messages(root string) []notify.Message {
 	}
 	if n := len(o.blocked); n > 0 {
 		msgs[2].Body = fmt.Sprintf("%s in %s: %s. Rename or fix them, or add them to .cloudsyncignore.",
-			count(n, "item", "items"), root, listed(o.blocked, 3)) + again + "`cloudsync plan` lists them all."
+			count(n, "item", "items"), root, listed(texts(o.blocked), 3)) + again + "`cloudsync plan` lists them all."
 	}
 	for i := range msgs {
 		msgs[i].Critical = true // stays on screen until dismissed
@@ -138,7 +176,18 @@ func (o openIssues) messages(root string) []notify.Message {
 // show is set, shows the others. It reports whether all of those were shown.
 func (dm *daemon) remind(root string, o openIssues, show bool) bool {
 	ok := true
-	for _, m := range o.messages(root) {
+	var conflicts, renamed [][]string
+	for _, rel := range o.conflicts {
+		conflicts = append(conflicts, append([]string{rel}, o.copies[rel]...))
+	}
+	for _, c := range o.renamed {
+		renamed = append(renamed, []string{c.Here, c.Drive})
+	}
+	msgs := o.messages(root)
+	msgs[0] = dm.showing(msgs[0], root, 2, conflicts)
+	msgs[1] = dm.showing(msgs[1], root, 2, renamed)
+	msgs[2] = dm.showing(msgs[2], root, 1, each(rels(o.blocked)))
+	for _, m := range msgs {
 		switch {
 		case m.Body == "":
 			dm.resolve(m.Key)
@@ -175,7 +224,7 @@ func (dm *daemon) remindLocal(ctx context.Context, root config.Root) {
 }
 
 // scanOpen scans root and returns its open issues.
-func (dm *daemon) scanOpen(ctx context.Context, db *state.DB, root config.Root, blocked []string) (openIssues, error) {
+func (dm *daemon) scanOpen(ctx context.Context, db *state.DB, root config.Root, blocked []blockedItem) (openIssues, error) {
 	local, err := root.LocalPath()
 	if err != nil {
 		return openIssues{}, err
