@@ -67,6 +67,9 @@ In this order. Discuss the design with the owner before coding.
 | 23 | The icon was green while files waited for the owner | fixed; Windows shares the code |
 | 24 | The CloudSync window and choosing a version from a notification are Linux only | open |
 | 25 | An edit here to a file that was replaced in Drive uploaded a second file of the same name | fixed; tested with the fake Drive |
+| 26 | A download that failed at the start is forgotten by `status` seconds later | fixed with #23 |
+| 27 | Tray menu items were not greyed out when they could do nothing | fixed; not yet seen on Windows |
+| 28 | `status` says a file is waiting to upload, but the running sync leaves it for the next full sync | fixed for failed downloads; otherwise open |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -521,3 +524,51 @@ In this order. Discuss the design with the owner before coding.
   uses the copy it knows and moves the others to Drive's trash
   (`trashDuplicates`), after checking both again. Different content is still
   only reported. A first sync leaves them, as it never deletes.
+
+## 26. A download that failed at the start is forgotten by `status` seconds later
+
+- **Found:** 2026-12-22, checking the background sync on Windows.
+- **Symptom:** Google refused to download one PDF (`403
+  cannotDownloadAbusiveFile`: flagged as malware or spam). The log has the
+  failure, but `cloudsync status` shows no warning for it.
+- **Cause (by code review):** the catch-up records a `failed:<root>` warning.
+  The first live pass then compares only local changes, finds nothing to do,
+  and `passRoot` calls `afterSync` with an empty result, which clears that
+  warning although the file is still missing here.
+- **Also:** the warning says "CloudSync keeps trying", but failed downloads
+  are retried only at the next start or by `cloudsync sync`; and Google's
+  raw error is shown instead of a plain explanation.
+- **Fixed** with #23, which found the same thing on Fedora.
+
+## 27. Tray menu items were not greyed out when they could do nothing
+
+- **Found:** 2026-11-12, trying the tray.
+- **Symptom:** Sync now stayed clickable when everything was already
+  uploaded, and other items were greyed only for "not running".
+- **Cause:** the menu knew only whether the sync was running, not what it was
+  doing.
+- **Solved:** the menu now gets the sync's phase (idle, change waiting,
+  uploading, retrying, starting, stopping) and greys each item by it, with the
+  reason in brackets, e.g. `Sync now (already up to date)`. The sync reports a
+  new state, `changes waiting to upload`, for the few seconds between a change
+  and its upload, so Sync now is clickable then. Open folder, Open log and
+  Start at login also grey when their target is missing. Unit-tested for every
+  phase; not yet seen in the real menu.
+
+## 28. `status` says a file is waiting to upload, but the running sync leaves it for the next full sync
+
+- **Found:** 2026-12-22, on Windows, after a file whose download had failed
+  (#26) was deleted in Drive and a fresh copy was saved in its place here.
+- **Symptom:** `cloudsync status` said "in sync" and also listed the file
+  under "Waiting to upload", but it wasn't uploaded and the log said nothing.
+- **Cause (by code review):** the catch-up puts paths it couldn't sync in
+  `session.unsynced`, and live passes skip those until the next full sync, so
+  they never upload over something they can't see. `status` plans with a new
+  session that has no such list, so it counts the file as waiting. A full
+  sync run separately doesn't update the running session's list either.
+- **Fixed for failed downloads** (2026-12-23): once the file is gone from
+  Drive, or the copy here is the same, a live pass takes the path up again
+  (`recheckStuck`). Other unsynced paths still wait for a full sync.
+- **Workaround:** `cloudsync sync`, or the next start.
+- **Possible fix:** share the list with `status` and say "needs a full sync",
+  or look the path up in Drive before skipping it. Decide with the owner.

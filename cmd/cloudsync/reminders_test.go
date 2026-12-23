@@ -152,7 +152,9 @@ func TestStuckDownloadKeepsWarning(t *testing.T) {
 	if !pass() {
 		t.Error("the warning went away without the file being gone")
 	}
-	dm.recheckStuck(f.ctx, f.db, "R", f.local, answer(gdrive.File{Trashed: true}, nil))
+	if free := dm.recheckStuck(f.ctx, f.db, "R", f.local, answer(gdrive.File{Trashed: true}, nil)); !slices.Equal(free, []string{"bad.pdf"}) {
+		t.Errorf("free = %q: a fresh copy put here would not be uploaded", free)
+	}
 	if dm.afterSync(f.ctx, "R", &engine.Result{}, f.db); pass() {
 		t.Error("the warning stays after the file was deleted in Drive")
 	}

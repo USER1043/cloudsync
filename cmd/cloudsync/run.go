@@ -609,6 +609,11 @@ func (dm *daemon) live(ctx context.Context) error {
 		case <-dm.w.C():
 			if failures == 0 && !dm.paused { // otherwise the retry picks it up
 				sched.change(time.Now())
+				// So the tray can offer "Sync now" for the few seconds before
+				// the upload starts on its own.
+				if dm.st.current() == "in sync" {
+					dm.st.set(stateWaiting, "")
+				}
 			}
 		case err := <-dm.w.Errors():
 			dm.logf("Watching for changes: %v. Changes there are picked up by the next rescan.", err)
@@ -865,7 +870,7 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 	}
 	dm.watch(s, l.in)
 	for _, rel := range dm.recheckStuck(ctx, db, s.root.Name, s.local, dm.d.Stat) {
-		// The next pass finds the same file in Drive and records it.
+		// The next pass records it, or uploads what is here now.
 		if s.unsynced[rel] {
 			delete(s.unsynced, rel)
 			s.lookFirst, soon = true, true

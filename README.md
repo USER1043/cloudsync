@@ -183,11 +183,14 @@ the AppIndicator extension, and the sync works without it). The icon's colour an
 working, amber offline, retrying or when files wait for you, red failing or needs you, grey paused or
 stopped). Click it for a menu:
 
-- **Sync now**, and **Pause / Resume syncing**. Pausing stops uploads
-  at once and holds them until you resume, which picks up everything changed
-  meanwhile; a file that was partly uploaded starts over. A shutdown or stop
-  still uploads first, unless you paused while CloudSync was still catching
-  up after starting: then the changes upload at its next start.
+- **Sync now**, and **Pause / Resume syncing**. Sync now is only available
+  when there is something to do: changes about to upload, a retry waiting out
+  its delay (offline, failing), or a problem that waits for you and may be
+  solved by now. Otherwise it is greyed with the reason in brackets. Pausing
+  stops uploads at once and holds them until you resume, which picks up
+  everything changed meanwhile; a file that was partly uploaded starts over. A
+  shutdown or stop still uploads first, unless you paused while CloudSync was
+  still catching up after starting: then the changes upload at its next start.
 - **Stop sync / Start sync.** Stop uploads the last changes and ends the
   background sync; the icon stays, so you can start it again. (It starts
   again at the next login.)

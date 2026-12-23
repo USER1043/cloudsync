@@ -206,11 +206,18 @@ func (t *trayApp) snapshot() notify.Snapshot {
 		Status:       statusLine(st, running),
 		Running:      running,
 		Paused:       running && st.State == statePaused,
+		Phase:        phaseOf(st, running),
 		StartAtLogin: t.sys.registered(), CanChangeLogin: t.sys.canRegister(),
 		CanOpenLogFile: t.sys.canOpenLog(),
 	}
 	for _, root := range t.cfg.Roots {
-		s.Folders = append(s.Folders, root.Name)
+		f := notify.Folder{Name: root.Name}
+		if dir, err := root.LocalPath(); err == nil {
+			if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+				f.Available = true
+			}
+		}
+		s.Folders = append(s.Folders, f)
 	}
 	return s
 }

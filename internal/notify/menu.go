@@ -15,19 +15,38 @@ const (
 	StateStopped                // sync isn't running
 )
 
+// Phase is what a running sync is doing, which decides what the menu offers.
+type Phase int
+
+const (
+	PhaseOff      Phase = iota // not running
+	PhaseStarting              // starting, or catching up with Drive
+	PhaseIdle                  // everything is uploaded; nothing to do
+	PhaseWaiting               // a change was seen and its upload starts in a moment, or a problem may be solved by now
+	PhaseWorking               // uploading
+	PhaseTrouble               // offline, failing or retrying: waiting to try again
+	PhaseStopping              // uploading the last changes before it exits
+)
+
+// Folder is a synced folder, for "Open folder".
+type Folder struct {
+	Name      string
+	Available bool // the folder exists on this computer
+}
+
 // Snapshot is what the tray menu shows and acts on, taken each time the
 // menu opens.
 type Snapshot struct {
 	Status  string // greyed first line, e.g. "CloudSync: in sync"
 	Running bool   // the sync process is running
 	Paused  bool   // ... and paused by the owner
+	Phase   Phase
 
-	Folders []string // names of the synced folders, for "Open folder"
+	Folders []Folder
 
-	StartAtLogin    bool
-	CanChangeLogin  bool // false if the installed program can't be found
-	CanOpenLogFile  bool
-	StartSyncCannot string // if set, why "Start sync" can't work (shown greyed)
+	StartAtLogin   bool
+	CanChangeLogin bool // false if the installed program can't be found
+	CanOpenLogFile bool // false if there is no log yet
 }
 
 // Controls are what the menu items do. Each runs on its own goroutine, so it
@@ -78,38 +97,86 @@ func buildMenu(c Controls, s Snapshot) []menuItem {
 	if c.OpenWindow != nil {
 		m = append(m, menuItem{id: idWindow, label: "Open CloudSync"}, sep)
 	}
-	if c.SyncNow != nil {
-		m = append(m, menuItem{id: idSyncNow, label: "Sync now", disabled: !s.Running})
-	}
-	if s.Paused {
-		if c.Resume != nil {
-			m = append(m, menuItem{id: idPauseResume, label: "Resume syncing"})
+	// An item that can't be used says why, so a greyed item isn't a puzzle.
+	item := func(id int, label, why string) menuItem {
+		if why == "" {
+			return menuItem{id: id, label: label}
 		}
-	} else if c.Pause != nil {
-		m = append(m, menuItem{id: idPauseResume, label: "Pause syncing", disabled: !s.Running})
+		return menuItem{id: id, label: label + " (" + why + ")", disabled: true}
+	}
+
+	if c.SyncNow != nil {
+		// Only when there is something to do now: changes about to upload, a
+		// retry that is waiting out its delay, or one pass while paused.
+		why := ""
+		switch {
+		case !s.Running:
+			why = "not running"
+		case s.Paused:
+		case s.Phase == PhaseIdle:
+			why = "already up to date"
+		case s.Phase == PhaseWorking:
+			why = "syncing now"
+		case s.Phase == PhaseStarting:
+			why = "starting up"
+		case s.Phase == PhaseStopping:
+			why = "stopping"
+		}
+		m = append(m, item(idSyncNow, "Sync now", why))
+	}
+	switch {
+	case s.Paused && c.Resume != nil:
+		m = append(m, menuItem{id: idPauseResume, label: "Resume syncing"})
+	case !s.Paused && c.Pause != nil:
+		why := ""
+		switch {
+		case !s.Running:
+			why = "not running"
+		case s.Phase == PhaseStopping:
+			why = "stopping"
+		}
+		m = append(m, item(idPauseResume, "Pause syncing", why))
 	}
 	switch {
 	case s.Running && c.StopSync != nil:
-		m = append(m, menuItem{id: idStartStop, label: "Stop sync"})
+		why := ""
+		if s.Phase == PhaseStopping {
+			why = "stopping"
+		}
+		m = append(m, item(idStartStop, "Stop sync", why))
 	case !s.Running && c.StartSync != nil:
-		m = append(m, menuItem{id: idStartStop, label: "Start sync", disabled: s.StartSyncCannot != ""})
+		m = append(m, menuItem{id: idStartStop, label: "Start sync"})
 	}
 	m = append(m, sep)
 
 	if c.OpenFolder != nil {
-		for i, name := range s.Folders {
+		for i, f := range s.Folders {
 			label := "Open folder"
 			if len(s.Folders) > 1 {
-				label = fmt.Sprintf("Open folder: %s", name)
+				label = fmt.Sprintf("Open folder: %s", f.Name)
 			}
-			m = append(m, menuItem{id: idFolder + i, label: label})
+			why := ""
+			if !f.Available {
+				why = "not found"
+			}
+			m = append(m, item(idFolder+i, label, why))
 		}
 	}
 	if c.OpenLog != nil {
-		m = append(m, menuItem{id: idLog, label: "Open log", disabled: !s.CanOpenLogFile})
+		why := ""
+		if !s.CanOpenLogFile {
+			why = "no log yet"
+		}
+		m = append(m, item(idLog, "Open log", why))
 	}
 	if c.SetStartAtLogin != nil {
-		m = append(m, menuItem{id: idLogin, label: "Start at login", checked: s.StartAtLogin, disabled: !s.CanChangeLogin})
+		why := ""
+		if !s.CanChangeLogin {
+			why = "not installed"
+		}
+		it := item(idLogin, "Start at login", why)
+		it.checked = s.StartAtLogin
+		m = append(m, it)
 	}
 	m = append(m, sep)
 	if c.Exit != nil {

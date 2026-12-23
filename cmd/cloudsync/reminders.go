@@ -229,8 +229,8 @@ func stuckFrom(run *reconcile.Plan, failed []filter.Issue) []stuckFile {
 
 // recheckStuck forgets root's stuck files that are settled: gone from Drive,
 // or recorded as in sync. The owner can settle one by downloading it from
-// Drive's website into place; such files, not yet recorded, are returned as
-// placed. Without an answer from Drive they all stay.
+// Drive's website into place. Paths that a live pass can take up again are
+// returned as placed: such files, and those that are gone from Drive. Without an answer from Drive they all stay.
 func (dm *daemon) recheckStuck(ctx context.Context, db *state.DB, root, local string,
 	stat func(context.Context, string) (gdrive.File, error)) (placed []string) {
 	if len(dm.stuck[root]) == 0 {
@@ -244,6 +244,7 @@ func (dm *daemon) recheckStuck(ctx context.Context, db *state.DB, root, local st
 			return false
 		}
 		if f.Trashed {
+			placed = append(placed, s.Rel) // a new copy here, if any, can go up
 			return true
 		}
 		if it, ok, err := db.Get(ctx, root, s.Rel); err == nil && ok && it.DriveID == s.driveID && it.MD5 == f.MD5 {

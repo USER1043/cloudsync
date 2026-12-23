@@ -64,7 +64,8 @@ func TestTrayItem(t *testing.T) {
 	clicked := make(chan string, 8)
 	c := Controls{
 		Snapshot: func() Snapshot {
-			return Snapshot{Status: "CloudSync: in sync", Running: true, Paused: paused.Load(), Folders: []string{"My_Files"},
+			return Snapshot{Status: "CloudSync: in sync", Running: true, Paused: paused.Load(), Phase: PhaseWaiting,
+				Folders:      []Folder{{Name: "My_Files", Available: true}},
 				StartAtLogin: true, CanChangeLogin: true}
 		},
 		OpenWindow: func(token string) { clicked <- "window " + token },
@@ -148,7 +149,7 @@ func TestTrayItem(t *testing.T) {
 			t.Errorf("clicking %q did %q, want %q", label, got, want)
 		}
 	}
-	click(id(items, "Open log")) // greyed out: does nothing
+	click(id(items, "Open log (no log yet)")) // greyed out: does nothing
 	click(12345)
 
 	// A change of state changes the icon and tooltip, and the panel is told.
