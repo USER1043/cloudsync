@@ -193,6 +193,8 @@ and change one only after discussing it. Problems and open work are in
 - **Notifications are short** (owner, 2026-12-23): what happened and what to
   do, without how CloudSync works or which command lists more. Several files
   are only counted when their names get long (`named`, 80 characters).
+- **Identical duplicates in Drive are cleaned up without asking** (owner,
+  2026-12-23): same folder, name and content; the extra goes to Drive's trash.
 - **Conflicts can be decided in a window or on the notification** (owner,
   2026-12-23). Both versions are still saved first. The version not kept goes
   to the trash; "keep both" gives the copy an ordinary name, `notes (from

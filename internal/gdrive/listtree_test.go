@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -95,5 +96,38 @@ func TestListTreeNeverPartial(t *testing.T) {
 	tree, err = treeClient(t, "", &busiest).ListTree(ctx, "d")
 	if tree != nil || !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: tree %v, err %v", tree, err)
+	}
+}
+
+func TestSameNames(t *testing.T) {
+	f := func(id, name, md5 string) *drive.File {
+		return &drive.File{Id: id, Name: name, Md5Checksum: md5, Size: 5}
+	}
+	var tr Tree
+	tr.sortOut([]*drive.File{f("1", "same", "x"), f("2", "same", "x"), f("3", "same", "x"),
+		f("4", "mixed", "x"), f("5", "mixed", "x"), f("6", "mixed", "y"),
+		f("7", "case", "x"), f("8", "Case", "x"),
+		{Id: "9", Name: "dir", MimeType: folderMime}, {Id: "10", Name: "dir", MimeType: folderMime}}, "D")
+	ids := func(fs []File) (out []string) {
+		for _, f := range fs {
+			out = append(out, f.ID)
+		}
+		return out
+	}
+	if got := ids(tr.Files); !slices.Equal(got, []string{"1", "4", "7", "8"}) {
+		t.Errorf("files %q", got)
+	}
+	if got := ids(tr.Duplicates); !slices.Equal(got, []string{"2", "3"}) {
+		t.Errorf("duplicates %q, want only names whose copies are all the same", got)
+	}
+	if len(tr.Issues) != 3 || len(tr.Folders) != 1 { // two of "mixed", one "dir"
+		t.Errorf("issues %v, folders %v", tr.Issues, tr.Folders)
+	}
+	tr.Prefer(map[string]string{"D/same": "3", "D/mixed": "6"}) // the copy the state DB knows
+	if got := ids(tr.Files); got[0] != "3" || got[1] != "4" {
+		t.Errorf("after Prefer: files %q", got)
+	}
+	if got := ids(tr.Duplicates); !slices.Equal(got, []string{"2", "1"}) {
+		t.Errorf("after Prefer: duplicates %q", got)
 	}
 }

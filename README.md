@@ -218,7 +218,9 @@ only for:
 - deletes held by the big-delete guard, waiting for `cloudsync deletes`;
 - a file edited, or renamed, in two places (both versions are kept);
 - items that can't sync until you rename or fix them, or add them to
-  `.cloudsyncignore` (such as duplicate names in Drive);
+  `.cloudsyncignore` (such as two different files of the same name in
+  one Drive folder; if they are identical, CloudSync moves the extra one to
+  Drive's trash by itself);
 - files that keep failing for a reason on this computer (permissions, a
   file open in another program, a full disk, a path too long for Windows);
 - Drive full, or the sign-in expired (`cloudsync login`), or the Drive

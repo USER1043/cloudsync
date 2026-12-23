@@ -439,7 +439,26 @@ type Tree struct {
 	Files   []File         // regular files CloudSync can sync
 	Folders []File         // every subfolder
 	Native  []File         // Google Docs, Sheets, Slides and shortcuts, which have no file to download
-	Issues  []filter.Issue // names that cannot be synced, and exact duplicates
+	Issues  []filter.Issue // names that cannot be synced, and different items of the same name
+
+	// Duplicates are further copies of a file in Files: same folder, name and
+	// content. Drive allows them; the sync needs only one.
+	Duplicates []File
+}
+
+// Prefer makes the tree use the duplicate whose ID is ids[Rel], if there is
+// one, instead of the copy it happened to list first.
+func (t *Tree) Prefer(ids map[string]string) {
+	for i, d := range t.Duplicates {
+		if ids[d.Rel] != d.ID {
+			continue
+		}
+		for j, f := range t.Files {
+			if f.Rel == d.Rel {
+				t.Files[j], t.Duplicates[i] = d, f
+			}
+		}
+	}
 }
 
 // listParallel is how many folders ListTree asks Drive about at once. Drive
@@ -506,6 +525,7 @@ func (c *Client) ListTree(ctx context.Context, folderID string) (*Tree, error) {
 		t.Folders = append(t.Folders, l.Folders...)
 		t.Native = append(t.Native, l.Native...)
 		t.Issues = append(t.Issues, l.Issues...)
+		t.Duplicates = append(t.Duplicates, l.Duplicates...)
 		queue = append(queue, l.subs...)
 	}
 	return t, nil
@@ -513,7 +533,15 @@ func (c *Client) ListTree(ctx context.Context, folderID string) (*Tree, error) {
 
 // sortOut adds the children of the folder at dir to t by kind.
 func (t *Tree) sortOut(children []*drive.File, dir string) {
-	seen := make(map[string]bool)
+	first := make(map[string]*drive.File)
+	differ := make(map[string]bool) // names whose items aren't all the same file
+	for _, f := range children {
+		if o := first[f.Name]; o == nil {
+			first[f.Name] = f
+		} else if f.Md5Checksum == "" || f.Md5Checksum != o.Md5Checksum || f.Size != o.Size {
+			differ[f.Name] = true
+		}
+	}
 	for _, f := range children {
 		rel := joinRel(dir, f.Name)
 		if reason := filter.CheckName(f.Name); reason != "" {
@@ -522,12 +550,14 @@ func (t *Tree) sortOut(children []*drive.File, dir string) {
 		}
 		// Drive allows two items with the same name in one folder; no file
 		// system does. Names that differ only by case are fine.
-		if seen[f.Name] {
+		if first[f.Name] != f {
+			if !differ[f.Name] {
+				t.Duplicates = append(t.Duplicates, toFile(f, rel))
+				continue
+			}
 			t.Issues = append(t.Issues, filter.Issue{Rel: rel, Reason: "another item in this Drive folder has exactly the same name"})
 			continue
 		}
-		seen[f.Name] = true
-
 		file := toFile(f, rel)
 		switch {
 		case f.MimeType == folderMime:
@@ -576,6 +606,15 @@ func (t *Tree) Filter(m *filter.Matcher) (*Tree, []string) {
 			skipped = append(skipped, f.Rel)
 		default:
 			out.Files = append(out.Files, f)
+		}
+	}
+	kept := make(map[string]bool, len(out.Files))
+	for _, f := range out.Files {
+		kept[f.Rel] = true
+	}
+	for _, f := range t.Duplicates {
+		if kept[f.Rel] {
+			out.Duplicates = append(out.Duplicates, f)
 		}
 	}
 	for _, f := range t.Native {

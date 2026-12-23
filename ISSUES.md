@@ -516,3 +516,8 @@ In this order. Discuss the design with the owner before coding.
 - **Fix:** it looks first (`uploadNew`): the same content is just recorded,
   different content becomes a conflict. A blocked file put in place by hand
   is now recognised without a restart, and its warning goes (`recheckStuck`).
+- **Also:** duplicates that get into Drive some other way are now cleaned up
+  when all items of that name in the folder have the same content: the sync
+  uses the copy it knows and moves the others to Drive's trash
+  (`trashDuplicates`), after checking both again. Different content is still
+  only reported. A first sync leaves them, as it never deletes.

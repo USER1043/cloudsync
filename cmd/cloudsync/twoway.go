@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/USER1043/cloudsync/internal/engine"
+	"github.com/USER1043/cloudsync/internal/filter"
 	"github.com/USER1043/cloudsync/internal/gdrive"
 	"github.com/USER1043/cloudsync/internal/reconcile"
 	"github.com/USER1043/cloudsync/internal/state"
@@ -69,6 +70,11 @@ func planLater(ctx context.Context, in *inspection, db *state.DB, d reconcile.De
 	if err != nil {
 		return nil, err
 	}
+	ids := make(map[string]string, len(base))
+	for _, it := range base {
+		ids[it.Rel] = it.DriveID
+	}
+	in.tree.Prefer(ids)
 	l := &later{in: in, rootID: in.rootID, decided: d, held: map[string]reconcile.Op{}}
 	l.plan = reconcile.Reconcile(reconcile.Input{
 		Local: in.scan.Files, LocalDirs: in.scan.Dirs,
@@ -174,6 +180,12 @@ func printLater(w io.Writer, l *later, limit int) {
 	printList(w, "Renamed differently here and in Drive; both names are kept", renamedTwice(l.plan.RenameConflicts), limit)
 	printList(w, "Waiting until the next sync", lines(l.run.Of(reconcile.Wait)), limit)
 
+	extra := make([]string, len(in.tree.Duplicates))
+	for i, f := range in.tree.Duplicates {
+		extra[i] = f.Rel
+	}
+	printList(w, "Identical duplicates in Drive; the extra copy goes to Drive's trash", extra, limit)
+
 	var issues []string
 	for _, is := range in.scan.Issues {
 		issues = append(issues, fmt.Sprintf("%s: %s", is.Rel, is.Reason))
@@ -264,6 +276,48 @@ func syncLater(ctx context.Context, w io.Writer, in *inspection, d *gdrive.Clien
 	return nil
 }
 
+// trashDuplicates moves tree's identical extra copies to Drive's trash. Each
+// pair is looked at again first: both must still be there and be the same.
+// One that can't be moved is reported as an issue instead.
+func trashDuplicates(ctx context.Context, w io.Writer, tree *gdrive.Tree, d interface {
+	Stat(ctx context.Context, id string) (gdrive.File, error)
+	Trash(ctx context.Context, id string) error
+}) error {
+	if len(tree.Duplicates) == 0 {
+		return nil
+	}
+	used := make(map[string]gdrive.File)
+	for _, f := range tree.Files {
+		used[f.Rel] = f
+	}
+	for _, extra := range tree.Duplicates {
+		keep, err := d.Stat(ctx, used[extra.Rel].ID)
+		if err != nil {
+			return err
+		}
+		now, err := d.Stat(ctx, extra.ID)
+		if err != nil {
+			return err
+		}
+		if now.Trashed {
+			continue
+		}
+		if keep.Trashed || keep.ID == now.ID || now.MD5 == "" || keep.MD5 != now.MD5 || keep.Size != now.Size || keep.Rel != now.Rel {
+			fmt.Fprintf(w, "kept both    %s in Drive: its two copies have just changed\n", extra.Rel)
+			continue
+		}
+		if err := d.Trash(ctx, extra.ID); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			tree.Issues = append(tree.Issues, filter.Issue{Rel: extra.Rel, Reason: "Drive has a second, identical copy that couldn't be moved to its trash: " + describe(err)})
+			continue
+		}
+		fmt.Fprintf(w, "moved an identical second copy of %s to Drive's trash\n", extra.Rel)
+	}
+	return nil
+}
+
 // runLater records the guard's outcome in the delete log and runs l.run.
 func runLater(ctx context.Context, w io.Writer, l *later, d *gdrive.Client, db *state.DB) (*engine.Result, error) {
 	root := l.in.root.Name
@@ -329,6 +383,12 @@ func runLater(ctx context.Context, w io.Writer, l *later, d *gdrive.Client, db *
 
 	// Before the sync: once it has run, both names look like ordinary files.
 	if err := addRenames(ctx, db, root, l.plan.RenameConflicts); err != nil {
+		return nil, err
+	}
+
+	// Also before the sync: an edit about to be uploaded would make the copies
+	// differ, and a file about to be trashed would live on in the extra one.
+	if err := trashDuplicates(ctx, w, l.in.tree, d); err != nil {
 		return nil, err
 	}
 
