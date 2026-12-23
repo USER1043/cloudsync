@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/USER1043/cloudsync/internal/config"
 	"github.com/USER1043/cloudsync/internal/engine"
@@ -236,7 +238,7 @@ func (dm *daemon) trouble(err error) {
 		dm.st.set("offline", msg)
 		if d := now.Sub(dm.offlineSince); d >= offlineNotice {
 			dm.alert(dm.showingLog(notify.Message{Key: "offline", Title: "CloudSync can't reach Google Drive",
-				Body: fmt.Sprintf("Not since %s (%s). Changes made here are kept and sync once the connection is back.",
+				Body: fmt.Sprintf("Since %s: %s. Your changes sync once the connection is back.",
 					dm.offlineSince.Format("15:04"), msg)}))
 		}
 	default:
@@ -248,7 +250,7 @@ func (dm *daemon) trouble(err error) {
 		if errors.As(err, &rm) {
 			dm.st.set("folder not found", msg)
 			dm.alert(dm.showingLog(notify.Message{Key: "trouble", Title: "CloudSync can't find your synced folder",
-				Body: msg + ". CloudSync keeps trying."}))
+				Body: msg + "."}))
 			return
 		}
 		title := "CloudSync keeps failing"
@@ -259,7 +261,7 @@ func (dm *daemon) trouble(err error) {
 			dm.st.set("failing", msg)
 		}
 		if now.Sub(dm.troubleSince) >= troubleNotice {
-			dm.alert(dm.showingLog(notify.Message{Key: "trouble", Title: title, Body: msg + ". CloudSync keeps trying."}))
+			dm.alert(dm.showingLog(notify.Message{Key: "trouble", Title: title, Body: msg + "."}))
 		}
 	}
 }
@@ -279,24 +281,14 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 	key := "held:" + root
 	if ev, _, ok, err := db.PendingDeletes(ctx, root); err == nil && ok {
 		n := ev.Local + ev.Remote
-		verb := "are"
-		if n == 1 {
-			verb = "is"
-		}
 		dm.alert(dm.showingHeld(notify.Message{Key: key, Title: "Deletes held for your review", Critical: true,
-			Body: fmt.Sprintf("%s deleted at once in %s %s waiting for your answer. Run `cloudsync deletes` to review, "+
-				"then approve or cancel.", count(n, "file", "files"), root, verb)}))
+			Body: fmt.Sprintf("%s in %s. Run `cloudsync deletes` to approve or cancel.", count(n, "file", "files"), root)}))
 	} else if err == nil {
 		dm.resolve(key)
 	}
 
 	if c := res.Conflicted; len(c) > 0 {
-		body := fmt.Sprintf("%s was changed both here and in Drive. Your version is next to it as a \"(conflict %s ...)\" copy; "+
-			"compare the two and delete the one you don't want.", c[0], osLabel())
-		if len(c) > 1 {
-			body = fmt.Sprintf("%s were changed both here and in Drive: %s. Your version of each is next to it as a "+
-				"\"(conflict %s ...)\" copy; compare them and delete the ones you don't want.", count(len(c), "file", "files"), listed(c, 3), osLabel())
-		}
+		body := named(c, "file", root) + ". Your version is the \"(conflict ...)\" copy; delete the one you don't want."
 		groups := make([][]string, len(c))
 		if local, err := dm.localPath(root); err == nil {
 			for i, rel := range c {
@@ -323,15 +315,20 @@ func (dm *daemon) afterSync(ctx context.Context, root string, res *engine.Result
 		lines[i], rels[i] = f.Rel+": "+f.Reason, f.Rel
 	}
 	dm.alert(dm.showing(notify.Message{Key: key, Title: "Some files can't be synced",
-		Body: listed(lines, 3) + ". CloudSync keeps trying."}, root, 1, each(rels)))
+		Body: named(lines, "file", root) + "."}, root, 1, each(rels)))
 }
 
-// listed joins up to n items, then says how many more there are.
-func listed(items []string, n int) string {
-	if len(items) <= n {
-		return strings.Join(items, ", ")
+// namedLimit is how many characters of names a notification may hold.
+const namedLimit = 80
+
+// named says which items a notification is about: their names, or, when there
+// are several and that gets long, only how many, as in "3 files in MyFiles".
+func named(items []string, noun, root string) string {
+	all := strings.Join(items, ", ")
+	if len(items) > 1 && utf8.RuneCountInString(all) > namedLimit {
+		return count(len(items), noun, noun+"s") + " in " + root
 	}
-	return strings.Join(items[:n], ", ") + fmt.Sprintf(" and %d more", len(items)-n)
+	return all
 }
 
 // fatal reports whether err needs the owner: retrying won't fix it.
@@ -791,6 +788,7 @@ func (dm *daemon) warnStale(ctx context.Context, root config.Root, metaID string
 				paths[i] += " (deleted there)"
 			}
 		}
+		short := slices.Clone(paths)
 		if len(paths) > 10 {
 			paths = append(paths[:10], fmt.Sprintf("and %d more", len(stale)-10))
 		}
@@ -803,9 +801,7 @@ func (dm *daemon) warnStale(ctx context.Context, root config.Root, metaID string
 			root.Name, who, p.At.Local().Format("2 Jan 15:04"), count(len(stale), "change", "changes"), strings.Join(paths, ", "))
 		dm.alert(dm.showing(notify.Message{Key: "stale:" + root.Name + ":" + p.Computer, Critical: true,
 			Title: who + " didn't upload everything",
-			Body: fmt.Sprintf("It shut down on %s before uploading %s, so these are missing or out of date here: %s. "+
-				"They arrive when it next starts online; editing them here first leaves conflict copies.",
-				p.At.Local().Format("2 Jan 15:04"), count(len(stale), "change", "changes"), listed(paths, 5))}, root.Name, 1, each(rels)))
+			Body:  "Missing or out of date here: " + named(short, "file", root.Name) + ". Don't edit them until it has been online again."}, root.Name, 1, each(rels)))
 	}
 }
 

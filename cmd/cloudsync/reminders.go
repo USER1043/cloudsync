@@ -145,26 +145,19 @@ func addRenames(ctx context.Context, db *state.DB, root string, found []reconcil
 // messages returns one notification per kind of issue, with an empty Body
 // for a kind that has none.
 func (o openIssues) messages(root string) []notify.Message {
-	const (
-		again  = " CloudSync reminds you at every start until then; "
-		status = again + "`cloudsync status` lists them all."
-	)
 	msgs := []notify.Message{
 		{Key: "conflict:" + root, Title: "Edited in two places: choose a version"},
 		{Key: "renamed:" + root, Title: "Renamed in two places: choose a name"},
 		{Key: "blocked:" + root, Title: "Some files can't sync until you fix them"},
 	}
-	if n := len(o.conflicts); n > 0 {
-		msgs[0].Body = fmt.Sprintf("%s in %s: %s. Compare each with its \"(conflict ...)\" copy, then delete the one you don't want, "+
-			"or rename the copy to keep both.", count(n, "file", "files"), root, listed(o.conflicts, 3)) + status
+	if len(o.conflicts) > 0 {
+		msgs[0].Body = named(o.conflicts, "file", root) + ". Delete the version you don't want, or rename the \"(conflict ...)\" copy to keep both."
 	}
-	if n := len(o.renamed); n > 0 {
-		msgs[1].Body = fmt.Sprintf("%s in %s: %s. Delete the one you don't want, or rename either to keep both.",
-			count(n, "file", "files"), root, listed(renamedTwice(o.renamed), 3)) + status
+	if len(o.renamed) > 0 {
+		msgs[1].Body = named(renamedTwice(o.renamed), "file", root) + ". Delete the one you don't want, or rename either to keep both."
 	}
-	if n := len(o.blocked); n > 0 {
-		msgs[2].Body = fmt.Sprintf("%s in %s: %s. Rename or fix them, or add them to .cloudsyncignore.",
-			count(n, "item", "items"), root, listed(texts(o.blocked), 3)) + again + "`cloudsync plan` lists them all."
+	if len(o.blocked) > 0 {
+		msgs[2].Body = named(texts(o.blocked), "item", root) + ". Rename, fix or add to .cloudsyncignore."
 	}
 	for i := range msgs {
 		msgs[i].Critical = true // stays on screen until dismissed

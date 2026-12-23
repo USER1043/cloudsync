@@ -72,3 +72,20 @@ func TestListHeld(t *testing.T) {
 		t.Errorf("nothing held: %q, %v", b.String(), err)
 	}
 }
+
+func TestNamed(t *testing.T) {
+	long := strings.Repeat("folder/", 12) + "a.txt"
+	for _, c := range []struct {
+		items []string
+		want  string
+	}{
+		{[]string{"a.txt"}, "a.txt"},
+		{[]string{"a.txt", "b.txt"}, "a.txt, b.txt"},
+		{[]string{long}, long}, // a single one is always named
+		{[]string{long, "b.txt", "c.txt"}, "3 files in R"},
+	} {
+		if got := named(c.items, "file", "R"); got != c.want {
+			t.Errorf("named(%q) = %q, want %q", c.items, got, c.want)
+		}
+	}
+}

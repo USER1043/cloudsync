@@ -190,6 +190,9 @@ and change one only after discussing it. Problems and open work are in
   conflict is over once the file or its copy is deleted or renamed; an item
   that can't sync, once it is fixed or in `.cloudsyncignore`. Links, and
   files in git repos, over the size limit or ignored, are not issues.
+- **Notifications are short** (owner, 2026-12-23): what happened and what to
+  do, without how CloudSync works or which command lists more. Several files
+  are only counted when their names get long (`named`, 80 characters).
 - **A click on a notification opens what it is about** (owner, 2026-12-23):
   the files, the held deletes or the log. It only shows things; it never
   deletes or picks a version. Linux first; Windows is `ISSUES.md` #22.
