@@ -74,10 +74,10 @@ type service interface {
 	logHint() string
 }
 
-// anythingRunning reports whether the sync, or on Windows the tray, runs:
-// both hold the program file, so neither may be there when it is replaced.
+// anythingRunning reports whether the sync or the tray runs: on Windows both
+// hold the program file, so neither may be there when it is replaced.
 func anythingRunning(p placement) bool {
-	return runIsRunning(p.stateDir) || (trayOwnsNotices && trayIsRunning(p.stateDir))
+	return runIsRunning(p.stateDir) || (hasTray && trayIsRunning(p.stateDir))
 }
 
 // installProgram copies this program to p.exe (and, on Windows, its
@@ -186,7 +186,7 @@ func waitRunning(p placement) bool {
 	return runIsRunning(p.stateDir)
 }
 
-// waitStopped waits until no `cloudsync run` (nor, on Windows, tray) holds
+// waitStopped waits until no `cloudsync run` (nor tray) holds
 // its lock.
 func waitStopped(p placement, limit time.Duration) bool {
 	deadline := time.Now().Add(limit)
@@ -287,9 +287,8 @@ func runStart(ctx context.Context, args []string) error {
 	} else if err := svc.refresh(); err != nil {
 		fmt.Fprintf(w, "Note: couldn't update the start-at-login entry (%v).\n", err)
 	}
-	// On Windows the tray icon is what the owner exits, so it can be gone
-	// while the sync still runs.
-	if runIsRunning(p.stateDir) && (!trayOwnsNotices || trayIsRunning(p.stateDir)) {
+	// The tray icon can be gone while the sync still runs.
+	if runIsRunning(p.stateDir) && (!hasTray || trayIsRunning(p.stateDir)) {
 		fmt.Fprintln(w, "It's already running. Check on it with `cloudsync status`.")
 		return nil
 	}
@@ -300,8 +299,8 @@ func runStart(ctx context.Context, args []string) error {
 		return fmt.Errorf("CloudSync didn't start; its log says why: %s", svc.logHint())
 	}
 	fmt.Fprintf(w, "It's running now.\nCheck on it any time:  cloudsync status\nSee its log:           %s\n", svc.logHint())
-	if trayOwnsNotices {
-		fmt.Fprintln(w, "Its icon is in the taskbar's hidden icons (the ^ arrow): click it for the menu.")
+	if hasTray {
+		fmt.Fprintf(w, "Its icon is %s: click it for the menu.\n", trayHint)
 	}
 	return nil
 }

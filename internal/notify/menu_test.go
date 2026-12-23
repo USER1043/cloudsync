@@ -153,9 +153,10 @@ func TestIconBits(t *testing.T) {
 			// The symbol is white inside a coloured cloud (or the cloud's
 			// outline, for the hollow stopped one): both must be there.
 			var white, coloured int
+			img := iconImage(st, size)
 			for y := 0; y < size; y++ {
 				for x := 0; x < size; x++ {
-					c := iconImage(st, size).NRGBAAt(x, y)
+					c := img.NRGBAAt(x, y)
 					switch {
 					case c.A < 255:
 					case c.R == 255 && c.G == 255 && c.B == 255:

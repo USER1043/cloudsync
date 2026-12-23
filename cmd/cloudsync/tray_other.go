@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package main
 
@@ -8,5 +8,5 @@ import (
 )
 
 func runTray(context.Context, []string) error {
-	return errors.New("the tray icon is only available on Windows")
+	return errors.New("the tray icon is not available on this system")
 }

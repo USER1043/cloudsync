@@ -127,8 +127,8 @@ func TestScanSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Files) != 1 || len(res.Issues) != 1 || res.Issues[0].Rel != "link.txt" {
-		t.Errorf("files=%v issues=%v, want real.txt synced and link.txt flagged", res.Files, res.Issues)
+	if len(res.Files) != 1 || len(res.Issues) != 0 || !slices.Equal(res.Links, []string{"link.txt"}) {
+		t.Errorf("files=%v links=%v issues=%v, want real.txt synced and link.txt skipped as a link", res.Files, res.Links, res.Issues)
 	}
 }
 

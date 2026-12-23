@@ -59,7 +59,7 @@ func (p *Plan) Held(g Guard) bool {
 // owner: approved, they run as they are; cancelled, each is turned around
 // with Undo.
 func (p *Plan) SplitDeletes() (rest *Plan, deletes []Action) {
-	rest = &Plan{BaseFiles: p.BaseFiles}
+	rest = &Plan{BaseFiles: p.BaseFiles, RenameConflicts: p.RenameConflicts}
 	for _, a := range p.Actions {
 		if isDelete(a) {
 			deletes = append(deletes, a)
@@ -132,6 +132,6 @@ func Gate(p *Plan, g Guard, held map[string]Op, d Decision) (run *Plan, hold []A
 	} else {
 		run.Actions = append(run.Actions, rest...)
 	}
-	slices.SortFunc(run.Actions, func(a, b Action) int { return cmp.Compare(a.Rel, b.Rel) })
+	slices.SortStableFunc(run.Actions, func(a, b Action) int { return cmp.Compare(a.Rel, b.Rel) })
 	return run, hold
 }

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -344,5 +345,110 @@ func TestTrash(t *testing.T) {
 	}
 	if err := fileClient(t, &fileServer{gone: true}).Trash(ctx, "x"); err != nil {
 		t.Errorf("Trash of a file that is already gone: %v", err)
+	}
+}
+
+// moveServer is a fake Drive API holding one item, "x", for Move.
+type moveServer struct {
+	mu            sync.Mutex
+	name, md5     string
+	parents       []string
+	modTime       string
+	trashed, gone bool
+	moves         int
+	sentModTime   string
+}
+
+func (s *moveServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if s.gone {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"error":{"code":404,"message":"File not found: x."}}`)
+		return
+	}
+	if r.Method == http.MethodPatch {
+		s.moves++
+		var f struct{ Name, ModifiedTime string }
+		json.NewDecoder(r.Body).Decode(&f)
+		s.name, s.sentModTime = f.Name, f.ModifiedTime
+		q := r.URL.Query()
+		if rm := q.Get("removeParents"); rm != "" {
+			s.parents = slices.DeleteFunc(s.parents, func(p string) bool { return p == rm })
+		}
+		if add := q.Get("addParents"); add != "" {
+			s.parents = append(s.parents, add)
+		}
+	}
+	parents, _ := json.Marshal(s.parents)
+	fmt.Fprintf(w, `{"id":"x","name":%q,"md5Checksum":%q,"modifiedTime":%q,"trashed":%v,"parents":%s}`,
+		s.name, s.md5, s.modTime, s.trashed, parents)
+}
+
+func TestMove(t *testing.T) {
+	ctx := context.Background()
+	const mod = "2026-11-20T10:00:00.123Z"
+	fresh := func() *moveServer {
+		return &moveServer{name: "old.pdf", md5: "sum", parents: []string{"A"}, modTime: mod}
+	}
+	move := func(s *moveServer, from, to, name, want string) (File, error) {
+		ts := httptest.NewServer(s)
+		t.Cleanup(ts.Close)
+		srv, err := drive.NewService(ctx, option.WithHTTPClient(ts.Client()), option.WithEndpoint(ts.URL+"/"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return (&Client{srv: srv}).Move(ctx, "x", from, "old.pdf", to, name, want)
+	}
+
+	t.Run("move and rename", func(t *testing.T) {
+		s := fresh()
+		f, err := move(s, "A", "B", "new.pdf", "sum")
+		if err != nil || s.moves != 1 || s.name != "new.pdf" || !slices.Equal(s.parents, []string{"B"}) || f.ID != "x" {
+			t.Errorf("Move = %+v, %v; Drive has %q in %v after %d moves; want new.pdf in B", f, err, s.name, s.parents, s.moves)
+		}
+		if got, _ := time.Parse(time.RFC3339Nano, s.sentModTime); !got.Equal(time.Date(2026, 11, 20, 10, 0, 0, 123e6, time.UTC)) {
+			t.Errorf("Move sent modifiedTime %q; want the file's own %s kept", s.sentModTime, mod)
+		}
+	})
+	t.Run("rename in place", func(t *testing.T) {
+		s := fresh()
+		if _, err := move(s, "A", "A", "new.pdf", "sum"); err != nil || s.name != "new.pdf" || !slices.Equal(s.parents, []string{"A"}) {
+			t.Errorf("rename: %v; Drive has %q in %v", err, s.name, s.parents)
+		}
+	})
+	t.Run("folder, no checksum", func(t *testing.T) {
+		s := fresh()
+		s.md5 = ""
+		if _, err := move(s, "A", "B", "Renamed", ""); err != nil || s.moves != 1 {
+			t.Errorf("folder move: %v after %d moves", err, s.moves)
+		}
+	})
+	t.Run("already moved by an earlier attempt", func(t *testing.T) {
+		s := fresh()
+		s.name, s.parents = "new.pdf", []string{"B"}
+		if _, err := move(s, "A", "B", "new.pdf", "sum"); err != nil || s.moves != 0 {
+			t.Errorf("err = %v after %d moves; want done without a request", err, s.moves)
+		}
+	})
+	for _, c := range []struct {
+		name  string
+		setup func(*moveServer)
+	}{
+		{"edited elsewhere", func(s *moveServer) { s.md5 = "phone edit" }},
+		{"renamed elsewhere", func(s *moveServer) { s.name = "phone name.pdf" }},
+		{"moved elsewhere", func(s *moveServer) { s.parents = []string{"C"} }},
+		{"trashed elsewhere", func(s *moveServer) { s.trashed = true }},
+		{"deleted elsewhere", func(s *moveServer) { s.gone = true }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := fresh()
+			c.setup(s)
+			_, err := move(s, "A", "B", "new.pdf", "sum")
+			if !errors.Is(err, ErrChanged) || s.moves != 0 {
+				t.Errorf("err = %v after %d moves; want ErrChanged and nothing moved", err, s.moves)
+			}
+		})
 	}
 }

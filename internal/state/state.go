@@ -170,6 +170,43 @@ func (d *DB) Delete(ctx context.Context, root, rel string) error {
 	return nil
 }
 
+// Move changes the path of the item at root/from to to, along with everything
+// recorded under it if it is a folder, in one step. localName is the item's
+// stand-in name at its new path; items inside a folder keep theirs.
+func (d *DB) Move(ctx context.Context, root, from, to, localName string) error {
+	fail := func(err error) error {
+		return fmt.Errorf("moving %s to %s in the state database: %w", from, to, err)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE OR REPLACE items SET rel = ?, local_name = ? WHERE root = ? AND rel = ?`,
+		to, localName, root, from); err != nil {
+		return fail(err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE OR REPLACE items SET rel = ? || substr(rel, length(?) + 1)
+		WHERE root = ? AND substr(rel, 1, length(?) + 1) = ? || '/'`, to, from, root, from, from); err != nil {
+		return fail(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// DeleteTree removes the item at root/rel and everything recorded under it.
+func (d *DB) DeleteTree(ctx context.Context, root, rel string) error {
+	if _, err := d.db.ExecContext(ctx, `
+		DELETE FROM items WHERE root = ? AND (rel = ? OR substr(rel, 1, length(?) + 1) = ? || '/')`,
+		root, rel, rel, rel); err != nil {
+		return fmt.Errorf("removing %s from the state database: %w", rel, err)
+	}
+	return nil
+}
+
 // Items returns every item recorded for root, sorted by path: the base that
 // later syncs compare against.
 func (d *DB) Items(ctx context.Context, root string) ([]Item, error) {

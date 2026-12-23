@@ -206,6 +206,10 @@ func (m *Map) Assign(rel string) string {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.assign(rel)
+}
+
+func (m *Map) assign(rel string) string {
 	if _, ok := m.standIn[rel]; ok {
 		return m.local(rel)
 	}
@@ -227,6 +231,44 @@ func (m *Map) Assign(rel string) string {
 		m.standIn[rel] = local
 	}
 	return m.local(rel)
+}
+
+// Move updates the Map for a local file or folder moved from the true path
+// from to to: from's local name is free again, to gets one as in Assign, and
+// everything inside a moved folder keeps its local name. It returns to's
+// local path.
+func (m *Map) Move(from, to string) string {
+	if m == nil {
+		return to
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	dir, name := split(from)
+	local := name
+	if s, ok := m.standIn[from]; ok {
+		local = s
+	}
+	if t := m.taken[dir]; t[strings.ToLower(local)] == name {
+		delete(t, strings.ToLower(local))
+	}
+	delete(m.standIn, from)
+	moveKeys(m.standIn, from, to)
+	moveKeys(m.taken, from, to)
+	return m.assign(to)
+}
+
+// moveKeys renames the keys from and from/... of paths to to and to/....
+func moveKeys[V any](paths map[string]V, from, to string) {
+	moved := make(map[string]V)
+	for rel, v := range paths {
+		if rel == from || strings.HasPrefix(rel, from+"/") {
+			moved[to+rel[len(from):]] = v
+			delete(paths, rel)
+		}
+	}
+	for rel, v := range moved {
+		paths[rel] = v
+	}
 }
 
 func split(rel string) (dir, name string) {

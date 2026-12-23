@@ -225,6 +225,7 @@ func printReport(w io.Writer, in *inspection, driveChecked bool, limit int) {
 
 	printLargest(w, in.plan.Of(plan.Upload), 10)
 	printList(w, "Git repos skipped (sync these through GitHub)", in.scan.Repos, limit)
+	printList(w, "Links and special files (never synced)", in.scan.Links, limit)
 	printList(w, "Ignored by rules", in.scan.Ignored, limit)
 	var large []string
 	for _, f := range in.scan.TooLarge {

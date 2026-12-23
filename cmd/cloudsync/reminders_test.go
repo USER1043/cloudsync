@@ -1,0 +1,121 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/USER1043/cloudsync/internal/filter"
+	"github.com/USER1043/cloudsync/internal/localfs"
+	"github.com/USER1043/cloudsync/internal/reconcile"
+)
+
+func (f *liveFixture) open(blocked ...string) openIssues {
+	f.t.Helper()
+	scan, err := localfs.Scan(f.local, f.m, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	o, err := findOpen(f.ctx, f.db, "R", scan, blocked)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return o
+}
+
+func (f *liveFixture) mv(from, to string) {
+	f.t.Helper()
+	if err := os.Rename(filepath.Join(f.local, from), filepath.Join(f.local, to)); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestOpenConflicts(t *testing.T) {
+	f := newLiveFixture(t)
+	// Two copies of one file are one decision; the other system's copies count.
+	for _, rel := range []string{"D/r.docx", "D/r (conflict Linux 2026-10-27 1432).docx", "D/r (conflict Windows 2026-10-28 0900) 2.docx",
+		"README", "README (conflict Linux 2026-10-27 1432)", "alone (conflict Linux 2026-10-27 1432).txt", "notes (conflict of interest).txt"} {
+		f.write(rel, "x", f.old)
+	}
+	if got, want := f.open().conflicts, []string{"D/r.docx", "README"}; !slices.Equal(got, want) {
+		t.Fatalf("conflicts = %q, want %q", got, want)
+	}
+	f.mv("README (conflict Linux 2026-10-27 1432)", "README mine") // keep both
+	os.Remove(filepath.Join(f.local, "D/r.docx"))                  // keep the copies
+	if got := f.open().conflicts; len(got) != 0 {
+		t.Errorf("after deciding: %q, want none", got)
+	}
+}
+
+func TestOpenRenames(t *testing.T) {
+	f := newLiveFixture(t)
+	c := reconcile.RenameConflict{From: "a.txt", Here: "b.txt", Drive: "c.txt"}
+	for range 2 { // found again after an interrupted run: remembered once
+		if err := addRenames(f.ctx, f.db, "R", []reconcile.RenameConflict{c}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.write("b.txt", "x", f.old)
+	if got := f.open().renamed; len(got) != 0 {
+		t.Errorf("open before both names are here: %+v", got)
+	}
+	f.write("c.txt", "x", f.old)
+	if got := f.open().renamed; len(got) != 1 || got[0] != c {
+		t.Fatalf("renamed = %+v, want %+v", got, c)
+	}
+	f.mv("c.txt", "kept too.txt")
+	if got := f.open().renamed; len(got) != 0 {
+		t.Errorf("after deciding: %+v, want none", got)
+	}
+}
+
+// Reminders come at every start, are not repeated by live passes, and go
+// once their issue is dealt with.
+func TestRemind(t *testing.T) {
+	f := newLiveFixture(t)
+	f.write("r.txt", "x", f.old)
+	f.write("r (conflict Linux 2026-10-27 1432).txt", "y", f.old)
+	o := f.open(describeIssues("in Drive, ", []filter.Issue{{Rel: "dup.txt", Reason: "same name twice"}})...)
+
+	for start := range 2 {
+		dm := &daemon{st: newStatusKeeper(t.TempDir())}
+		if !dm.remind("R", o, true) {
+			t.Error("remind failed")
+		}
+		w := dm.st.st.Warnings
+		if len(w) != 2 || !w[0].Critical || !strings.Contains(w[0].Body, "in Drive, dup.txt: same name twice") || !strings.Contains(w[1].Body, "r.txt") {
+			t.Fatalf("start %d: warnings %+v", start+1, w)
+		}
+		at := w[1].At
+		dm.remind("R", o, false)
+		if w := dm.st.st.Warnings; len(w) != 2 || !w[1].At.Equal(at) {
+			t.Errorf("a live pass raised the reminders again: %+v", w)
+		}
+		dm.remind("R", openIssues{blocked: o.blocked}, false)
+		if w := dm.st.st.Warnings; len(w) != 1 || w[0].Key != "blocked:R" {
+			t.Errorf("after the conflict was resolved: %+v", w)
+		}
+	}
+}
+
+// A link is never synced and needs no decision, and one that replaced a
+// synced file doesn't count as deleting it.
+func TestLinksAreSkippedQuietly(t *testing.T) {
+	f := newLiveFixture(t)
+	f.synced("a.txt", "alpha", false)
+	f.write("real.txt", "x", f.old)
+	for _, rel := range []string{"a.txt", "new link"} {
+		if err := os.Symlink(filepath.Join(f.local, "real.txt"), filepath.Join(f.local, rel)); err != nil {
+			t.Skipf("cannot create symlinks here: %v", err)
+		}
+	}
+	if o := f.open(); len(o.blocked) != 0 {
+		t.Errorf("reminders for links: %q", o.blocked)
+	}
+	l, _ := f.plan(0)
+	if got, want := opsOf(l.plan.Actions), []string{"upload real.txt"}; !slices.Equal(got, want) {
+		t.Errorf("plan = %q, want %q", got, want)
+	}
+}

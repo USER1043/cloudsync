@@ -3,10 +3,11 @@
 // expired.
 //
 // Linux: the freedesktop.org notification service on the session bus,
-// which KDE Plasma (and GNOME) show like any app's notifications.
+// which KDE Plasma (and GNOME) show like any app's notifications; the tray
+// icon is a StatusNotifierItem, added only once it is given Controls.
 // Windows: a CloudSync icon in the notification area, whose balloon
-// messages Windows 10 and 11 show as notifications. The icon also has a
-// menu (Controls) and a colour and tooltip that follow the sync (SetState).
+// messages Windows 10 and 11 show as notifications.
+// Either icon has a menu (Controls) and a colour and tooltip that follow the sync (SetState).
 //
 // A Notifier never repeats itself: the same message under the same key is
 // shown at most once an hour, and a new message replaces the last one with
@@ -101,21 +102,23 @@ func (n *Notifier) Clear(key string) {
 	}
 }
 
-// controller is a backend that has a tray icon with a menu (Windows).
+// controller is a backend that has a tray icon with a menu (Windows and
+// Linux).
 type controller interface {
-	setControls(Controls)
+	setControls(Controls) error
 	setState(st State, text string)
 }
 
-// SetControls gives the tray icon its menu (Windows; elsewhere, and for a
-// nil Notifier, it does nothing).
-func (n *Notifier) SetControls(c Controls) {
+// SetControls gives the tray icon its menu, and on Linux adds the icon
+// itself. It does nothing for a nil Notifier.
+func (n *Notifier) SetControls(c Controls) error {
 	if n == nil {
-		return
+		return nil
 	}
 	if cb, ok := n.b.(controller); ok {
-		cb.setControls(c)
+		return cb.setControls(c)
 	}
+	return nil
 }
 
 // SetState sets the tray icon's colour and tooltip.

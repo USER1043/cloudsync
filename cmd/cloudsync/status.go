@@ -125,6 +125,12 @@ func (k *statusKeeper) save() {
 func lockRun(dir string) (unlock func(), err error) {
 	lock := flock.New(filepath.Join(dir, runLockFile))
 	ok, err := lock.TryLock()
+	// The tray and `cloudsync status` hold it for an instant to see whether
+	// it is free: look again before concluding that a sync is running.
+	for i := 0; i < 5 && err == nil && !ok; i++ {
+		time.Sleep(50 * time.Millisecond)
+		ok, err = lock.TryLock()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("locking %s: %w", lock.Path(), err)
 	}
@@ -172,9 +178,9 @@ func runStatusCmd(ctx context.Context, args []string) error {
 	}
 	running := runIsRunning(dir)
 	printRunState(w, st, running, time.Now())
-	if trayOwnsNotices {
+	if hasTray {
 		if trayIsRunning(dir) {
-			fmt.Fprintln(w, "Tray icon: running (taskbar hidden icons, the ^ arrow).")
+			fmt.Fprintf(w, "Tray icon: running (%s).\n", trayHint)
 		} else {
 			fmt.Fprintln(w, "Tray icon: not running. `cloudsync start` brings it back.")
 		}
@@ -274,6 +280,13 @@ func printRootStatus(ctx context.Context, w io.Writer, root config.Root, m *filt
 		}
 		printList(w, "Waiting to upload", paths, 10)
 	}
+	open, err := findOpen(ctx, db, root.Name, l.in.scan, nil)
+	if err != nil {
+		return err
+	}
+	printList(w, "Edited in two places; delete the version you don't want, or rename the \"(conflict ...)\" copy", open.conflicts, -1)
+	printList(w, "Renamed in two places; delete one, or rename either", renamedTwice(open.renamed), -1)
+	printList(w, "Can't sync until renamed, fixed or added to .cloudsyncignore", open.blocked, -1)
 	if ev, _, ok, err := db.PendingDeletes(ctx, root.Name); err != nil {
 		return err
 	} else if ok {

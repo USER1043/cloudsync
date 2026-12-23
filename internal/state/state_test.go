@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -249,5 +250,49 @@ func TestHeldDeletes(t *testing.T) {
 	}
 	if err := db.ResolveDeletes(ctx, "MyFiles", DeletesCancelled, 4); err != nil {
 		t.Errorf("ResolveDeletes with nothing pending: %v", err)
+	}
+}
+
+func TestMoveAndDeleteTree(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	for _, rel := range []string{"D", "D/é_%.txt", "D/Sub/b.txt", "Dx/c.txt", "d/e.txt"} {
+		if err := db.Put(ctx, Item{Root: "R", Rel: rel, DriveID: "id " + rel, LocalName: "old"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Put(ctx, Item{Root: "Other", Rel: "D/x"}); err != nil {
+		t.Fatal(err)
+	}
+	rels := func(root string) (out []string) {
+		items, err := db.Items(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			out = append(out, it.Rel)
+		}
+		return out
+	}
+	if err := db.Move(ctx, "R", "D", "New/Dé", "stand-in"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rels("R"), []string{"Dx/c.txt", "New/Dé", "New/Dé/Sub/b.txt", "New/Dé/é_%.txt", "d/e.txt"}; !slices.Equal(got, want) {
+		t.Errorf("after Move: %q, want %q", got, want)
+	}
+	if it, _, _ := db.Get(ctx, "R", "New/Dé"); it.LocalName != "stand-in" || it.DriveID != "id D" {
+		t.Errorf("moved folder = %+v", it)
+	}
+	if it, _, _ := db.Get(ctx, "R", "New/Dé/é_%.txt"); it.LocalName != "old" {
+		t.Errorf("file inside = %+v, want its own stand-in kept", it)
+	}
+	if err := db.DeleteTree(ctx, "R", "New/Dé"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rels("R"), []string{"Dx/c.txt", "d/e.txt"}; !slices.Equal(got, want) {
+		t.Errorf("after DeleteTree: %q, want %q", got, want)
+	}
+	if got := rels("Other"); len(got) != 1 || got[0] != "D/x" {
+		t.Errorf("the other root has %q", got)
 	}
 }

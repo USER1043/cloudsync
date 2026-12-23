@@ -155,3 +155,21 @@ func TestNilMap(t *testing.T) {
 		t.Error("a nil Map must map every name to itself")
 	}
 }
+
+func TestMove(t *testing.T) {
+	m := New(map[string]string{"D/a:b": "a：b", "x?": "x？"})
+	m.Found("", "D")
+	m.Found("", "file.txt")
+	if got := m.Move("D", "E:"); got != "E：" || m.Local("E:/a:b") != "E：/a：b" {
+		t.Errorf("Move = %q, inside %q", got, m.Local("E:/a:b"))
+	}
+	if got := m.Move("file.txt", "File.txt"); got != "File.txt" {
+		t.Errorf("a rename that only changes case got %q", got)
+	}
+	if got := m.Move("x?", "plain"); got != "plain" || m.StandIn("x?") != "" {
+		t.Errorf("Move = %q, old stand-in %q", got, m.StandIn("x?"))
+	}
+	if got := (*Map)(nil).Move("a", "b"); got != "b" {
+		t.Errorf("nil Map: %q", got)
+	}
+}

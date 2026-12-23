@@ -37,6 +37,8 @@ Replace this section when it changes; don't add to it.
 - **Windows:** in sync with Drive, in Fedora's layout. Not yet running in
   the background. The background side is a tray icon process (`cloudsync
   tray`) that manages the sync; built and smoke-tested, not yet checked by eye.
+- Rename detection, start-up reminders and the Linux tray icon are built and
+  passed live tests on Fedora, but are not yet installed on either system.
 - What comes next is listed in `ISSUES.md` under "Next steps".
 
 ## Build and test
@@ -72,9 +74,9 @@ Replace this section when it changes; don't add to it.
   the file.
 - On Windows the running `bin/cloudsync.exe` can't be overwritten, so don't
   rebuild while a sync runs.
-- Without rename detection, a moved file is an upload at the new path plus
-  a trash at the old one, and a big reorganization trips the big-delete
-  guard (`ISSUES.md` #6).
+- In a plan, moves come first and every other action uses the paths as they
+  are after them (`ISSUES.md` #6). A file renamed and edited between two
+  looks is still an upload plus a trash.
 - A root `.cloudsyncignore` keeps secrets out of Drive (`.env`, `*.pem`,
   `client_secret*.json`, recovery-code files). It syncs, so every computer
   gets the same rules.

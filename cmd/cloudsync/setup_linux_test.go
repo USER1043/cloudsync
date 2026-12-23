@@ -26,3 +26,15 @@ func TestUnitFile(t *testing.T) {
 		t.Error("environment not in a stable order")
 	}
 }
+
+func TestTrayUnitFile(t *testing.T) {
+	u := trayUnitFile(placement{name: "cloudsync", exe: "/home/u/.local/bin/cloudsync"})
+	for _, want := range []string{
+		"Description=CloudSync tray icon\n", `ExecStart="/home/u/.local/bin/cloudsync" tray` + "\n",
+		"PartOf=graphical-session.target", "KillMode=process", "WantedBy=graphical-session.target",
+	} {
+		if !strings.Contains(u, want) {
+			t.Errorf("tray unit file lacks %q:\n%s", want, u)
+		}
+	}
+}

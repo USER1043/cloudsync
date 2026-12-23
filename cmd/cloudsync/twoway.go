@@ -32,6 +32,7 @@ type later struct {
 	// only local changes. It leaves the deletes held earlier (heldItems)
 	// alone and adds any it holds itself to them.
 	live      bool
+	lookFirst bool // see session
 	heldItems []state.HeldDelete
 }
 
@@ -127,6 +128,13 @@ func printLater(w io.Writer, l *later, limit int) {
 		}
 		row("upload", reconcile.Upload, "new or edited here")
 		row("download", reconcile.Download, "new or edited in Drive")
+		moves := func(label string, op reconcile.Op, note string) {
+			if n := len(l.run.Of(op)); n > 0 {
+				fmt.Fprintf(w, "  %-15s %6s  %-9s %s\n", label, count(n, "item", "items"), "", note)
+			}
+		}
+		moves("move here", reconcile.MoveLocal, "renamed or moved in Drive")
+		moves("move in Drive", reconcile.MoveRemote, "renamed or moved here; nothing is uploaded again")
 		row("trash here", reconcile.TrashLocal, "deleted in Drive; moved to "+trashName())
 		row("trash in Drive", reconcile.TrashRemote, "deleted here; moved to Drive's trash")
 		row("conflicts", reconcile.Conflict, "edited on both sides; both copies kept")
@@ -142,6 +150,13 @@ func printLater(w io.Writer, l *later, limit int) {
 			if a.Dir {
 				out[i] += "/"
 			}
+			if a.From != "" {
+				from := a.From
+				if a.Dir {
+					from += "/"
+				}
+				out[i] = from + " -> " + out[i]
+			}
 			if a.Note != "" {
 				out[i] += " (" + a.Note + ")"
 			}
@@ -150,9 +165,12 @@ func printLater(w io.Writer, l *later, limit int) {
 	}
 	printList(w, "Uploads", lines(l.run.Of(reconcile.Upload)), limit)
 	printList(w, "Downloads", lines(l.run.Of(reconcile.Download)), limit)
+	printList(w, "Move here", lines(l.run.Of(reconcile.MoveLocal)), limit)
+	printList(w, "Move in Drive", lines(l.run.Of(reconcile.MoveRemote)), limit)
 	printList(w, "Trash here", lines(l.run.Of(reconcile.TrashLocal)), limit)
 	printList(w, "Trash in Drive", lines(l.run.Of(reconcile.TrashRemote)), limit)
 	printList(w, "Conflicts", lines(l.run.Of(reconcile.Conflict)), limit)
+	printList(w, "Renamed differently here and in Drive; both names are kept", renamedTwice(l.plan.RenameConflicts), limit)
 	printList(w, "Waiting until the next sync", lines(l.run.Of(reconcile.Wait)), limit)
 
 	var issues []string
@@ -183,6 +201,15 @@ func printLater(w io.Writer, l *later, limit int) {
 		printList(w, "Held deletes", lines(l.hold), limit)
 		fmt.Fprintln(w, "Review them with `cloudsync deletes`, then run `cloudsync deletes approve` or `cloudsync deletes cancel`.")
 	}
+}
+
+// renamedTwice describes files renamed differently on the two sides.
+func renamedTwice(cs []reconcile.RenameConflict) []string {
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = fmt.Sprintf("%s: now %s (renamed here) and %s (renamed in Drive)", c.From, c.Here, c.Drive)
+	}
+	return out
 }
 
 // syncLater carries out a sync after the root's first one: the plan the
@@ -217,9 +244,9 @@ func syncLater(ctx context.Context, w io.Writer, in *inspection, d *gdrive.Clien
 	start := time.Now()
 	res, err := runLater(ctx, w, l, d, db)
 	if res != nil && l.run.Changes() {
-		fmt.Fprintf(w, "\nUploaded %d, downloaded %d, trashed %d here and %d in Drive, conflicts %d (both copies kept), "+
+		fmt.Fprintf(w, "\nUploaded %d, downloaded %d, moved %d here and %d in Drive, trashed %d here and %d in Drive, conflicts %d (both copies kept), "+
 			"folders created %d, removed %d.\nTransferred %s in %s.\n",
-			res.Uploaded, res.Downloaded, res.Trashed, res.TrashedInDrive, res.Conflicts, res.Folders, res.FoldersRemoved,
+			res.Uploaded, res.Downloaded, res.Moved, res.MovedInDrive, res.Trashed, res.TrashedInDrive, res.Conflicts, res.Folders, res.FoldersRemoved,
 			humanBytes(res.Bytes), time.Since(start).Round(time.Second))
 	}
 	if err != nil {
@@ -299,7 +326,12 @@ func runLater(ctx context.Context, w io.Writer, l *later, d *gdrive.Client, db *
 		}
 	}
 
-	opt := engine.Options{Root: root, Local: l.in.local, RootID: l.rootID, Label: osLabel(), Log: w, Names: l.in.names, Explain: describe}
+	// Before the sync: once it has run, both names look like ordinary files.
+	if err := addRenames(ctx, db, root, l.plan.RenameConflicts); err != nil {
+		return nil, err
+	}
+
+	opt := engine.Options{Root: root, Local: l.in.local, RootID: l.rootID, Label: osLabel(), Log: w, Names: l.in.names, Explain: describe, LookFirst: l.lookFirst}
 	if f, ok := w.(*os.File); ok && l.run.Changes() {
 		fmt.Fprintln(w)
 		if bar := newProgressBar(f); bar != nil {

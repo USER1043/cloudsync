@@ -32,11 +32,13 @@ const (
 	Record                // already the same on both sides: update the state DB only
 	Forget                // gone from both sides: drop it from the state DB
 	Wait                  // can't be decided now (see Note): left alone until the next run
+	MoveLocal             // renamed or moved in Drive: rename the local file or folder From to Rel
+	MoveRemote            // renamed or moved here: move the Drive file or folder (DriveID) From to Rel
 )
 
 func (o Op) String() string {
 	return [...]string{"upload", "download", "trash here", "trash in Drive", "conflict",
-		"create folder here", "create folder in Drive", "record", "forget", "wait"}[o]
+		"create folder here", "create folder in Drive", "record", "forget", "wait", "move here", "move in Drive"}[o]
 }
 
 // Action is one thing to do.
@@ -44,8 +46,12 @@ func (o Op) String() string {
 // For a folder, TrashLocal and TrashRemote mean "remove the folder once it is
 // empty": the files to trash are listed as actions of their own, and anything
 // else inside (ignored files, Google Docs) keeps the folder where it is.
+//
+// A move of a folder moves everything inside it. Every other action in the
+// plan uses paths as they are after the moves, so moves run first.
 type Action struct {
-	Rel     string // true path, the same in Drive, the state DB and the scan
+	Rel     string // true path, the same in Drive, the state DB and the scan; for a move, the new path
+	From    string // for a move, the old path
 	Op      Op
 	Dir     bool
 	Size    int64  // bytes the action moves or trashes
@@ -58,6 +64,10 @@ type Action struct {
 type Plan struct {
 	Actions   []Action
 	BaseFiles int // files in the base, the root's size for the big-delete guard
+
+	// RenameConflicts are files renamed differently on the two sides. Both
+	// names are kept; the owner chooses.
+	RenameConflicts []RenameConflict
 }
 
 // Hasher returns the hex MD5 of the local file at a true path.
@@ -100,9 +110,14 @@ type Input struct {
 // touched is not uploaded. A Drive file is unchanged if its MD5 matches the
 // base. A path that is a file on one side and a folder on the other is left
 // alone, with everything under it, and reported as Wait.
+//
+// Renames and moves are found first (see findMoves) and become moves rather
+// than an upload or download plus a trash.
 func Reconcile(in Input) *Plan {
-	r := &rec{in: in, hashes: map[string]hashResult{}}
+	r := &rec{in: in, hashes: map[string]hashResult{}, orig: map[string]string{}}
 	r.index()
+	baseFiles := len(r.bf)
+	r.findMoves()
 	for _, rel := range r.union(keys(r.lf), keys(r.rf), keys(r.bf)) {
 		if a, ok := r.file(rel); ok {
 			r.actions = append(r.actions, a)
@@ -122,8 +137,9 @@ func Reconcile(in Input) *Plan {
 	for _, rel := range r.clashes {
 		r.actions = append(r.actions, Action{Rel: rel, Op: Wait, Note: "a file on one side and a folder on the other; rename one of them"})
 	}
-	slices.SortFunc(r.actions, func(a, b Action) int { return cmp.Compare(a.Rel, b.Rel) })
-	return &Plan{Actions: r.actions, BaseFiles: len(r.bf)}
+	// Stable, so a move stays before the actions at its new path.
+	slices.SortStableFunc(r.actions, func(a, b Action) int { return cmp.Compare(a.Rel, b.Rel) })
+	return &Plan{Actions: r.actions, BaseFiles: baseFiles, RenameConflicts: r.renameConflicts}
 }
 
 type hashResult struct {
@@ -141,8 +157,11 @@ type rec struct {
 	bd      map[string]state.Item
 	clash   map[string]bool
 	clashes []string
-	hashes  map[string]hashResult
+	hashes  map[string]hashResult // by scan path
 	actions []Action
+
+	orig            map[string]string // local files moved in this view: new path -> scan path
+	renameConflicts []RenameConflict
 }
 
 func (r *rec) index() {
@@ -210,7 +229,10 @@ func (r *rec) skipped(rel string) bool {
 	}
 }
 
+// hash returns the MD5 of the local file now at rel in this view, which is
+// where the scan found it unless a move has been applied.
 func (r *rec) hash(rel string) (string, error) {
+	rel = r.origOf(rel)
 	h, ok := r.hashes[rel]
 	if !ok {
 		h.sum, h.err = r.in.Hash(rel)
@@ -426,6 +448,9 @@ func (p *Plan) Changes() bool {
 func Skips(scan *localfs.Result, tree *gdrive.Tree, driveSkipped []string) func(string) bool {
 	skip := make(map[string]bool)
 	for _, rel := range scan.Repos {
+		skip[rel] = true
+	}
+	for _, rel := range scan.Links {
 		skip[rel] = true
 	}
 	for _, f := range scan.TooLarge {

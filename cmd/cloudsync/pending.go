@@ -75,7 +75,8 @@ func isPendingName(name string) bool {
 }
 
 // pendingFrom lists the changes a live plan would still send to Drive, as
-// computer's list. Deletes held for the owner aren't pending uploads and
+// computer's list. A renamed file is listed under its new name, and a
+// renamed folder as the files in it. Deletes held for the owner aren't pending uploads and
 // are left out.
 func pendingFrom(l *later, computer string, now time.Time) pendingList {
 	host, _ := os.Hostname()
@@ -84,11 +85,29 @@ func pendingFrom(l *later, computer string, now time.Time) pendingList {
 	for _, f := range l.in.scan.Files {
 		mtimes[f.Rel] = f.ModTime
 	}
+	listed := make(map[string]bool)
+	add := func(rel string, size int64) {
+		if !listed[rel] {
+			listed[rel] = true
+			p.Files = append(p.Files, pendingFile{Path: rel, Size: size, Modified: mtimes[rel]})
+		}
+	}
+	inBase := make(map[string]bool, len(l.in.tree.Files))
+	for _, f := range l.in.tree.Files {
+		inBase[f.Rel] = true
+	}
 	for _, a := range l.run.Actions {
 		switch {
+		case a.Op == reconcile.MoveRemote:
+			for _, f := range l.in.scan.Files {
+				in, ok := strings.CutPrefix(f.Rel, a.Rel)
+				if ok && (in == "" || a.Dir && in[0] == '/') && inBase[a.From+in] {
+					add(f.Rel, f.Size)
+				}
+			}
 		case a.Dir:
 		case a.Op == reconcile.Upload:
-			p.Files = append(p.Files, pendingFile{Path: a.Rel, Size: a.Size, Modified: mtimes[a.Rel]})
+			add(a.Rel, a.Size)
 		case a.Op == reconcile.TrashRemote:
 			p.Files = append(p.Files, pendingFile{Path: a.Rel, Deleted: true})
 		}

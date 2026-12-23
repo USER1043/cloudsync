@@ -175,22 +175,26 @@ boot or login), or when you run `cloudsync sync` by hand.
   from sleep and when the network returns) would be a small change; it isn't
   built because its author doesn't need it.
 
-### The Windows tray icon
+### The tray icon
 
-On Windows CloudSync lives in the taskbar's hidden icons (the ^ arrow). The
-icon's colour and tooltip show the sync's state (green in sync, blue
+CloudSync has an icon in the taskbar's hidden icons on Windows (the ^ arrow)
+and in the system tray on Linux (KDE Plasma and most desktops; GNOME needs
+the AppIndicator extension, and the sync works without it). The icon's colour and tooltip show the sync's state (green in sync, blue
 working, amber offline or retrying, red failing or needs you, grey paused or
 stopped). Click it for a menu:
 
-- **Sync now**, and **Pause / Resume syncing**. Pausing holds uploads until
-  you resume; the next pass picks up everything changed meanwhile. A
-  shutdown or stop still uploads first.
+- **Sync now**, and **Pause / Resume syncing**. Pausing stops uploads
+  at once and holds them until you resume, which picks up everything changed
+  meanwhile; a file that was partly uploaded starts over. A shutdown or stop
+  still uploads first, unless you paused while CloudSync was still catching
+  up after starting: then the changes upload at its next start.
 - **Stop sync / Start sync.** Stop uploads the last changes and ends the
   background sync; the icon stays, so you can start it again. (It starts
   again at the next login.)
 - **Open folder**, **Open log**, and a **Start at login** switch.
 - **Exit** stops the sync (after its last uploads) and closes the icon. Run
-  `cloudsync start` or use the *CloudSync* Start Menu entry to bring it back.
+  `cloudsync start`, or on Windows use the *CloudSync* Start Menu entry, to
+  bring it back.
 
 ### Notifications
 
@@ -201,7 +205,9 @@ only for:
 - another computer that shut down before uploading everything (which files
   are out of date here);
 - deletes held by the big-delete guard, waiting for `cloudsync deletes`;
-- a file edited in two places (both versions are kept);
+- a file edited, or renamed, in two places (both versions are kept);
+- items that can't sync until you rename or fix them, or add them to
+  `.cloudsyncignore` (such as duplicate names in Drive);
 - files that keep failing for a reason on this computer (permissions, a
   file open in another program, a full disk, a path too long for Windows);
 - Drive full, or the sign-in expired (`cloudsync login`), or the Drive
@@ -209,8 +215,13 @@ only for:
 - no connection to Google Drive for 30 minutes, or Google's servers failing
   for 10 minutes (with a link to Google's status page; not your setup).
 
-The same message isn't repeated within an hour, and warnings disappear once
-their problem is gone. `cloudsync status` lists recent ones.
+Whatever needs a decision from you is shown again every time CloudSync
+starts, until you've made it. For a file edited in two places, compare it
+with its `(conflict ...)` copy, then delete the one you don't want, or
+rename the copy to keep both; no command is needed.
+
+Otherwise the same message isn't repeated within an hour, and warnings
+disappear once their problem is gone. `cloudsync status` lists recent ones.
 
 ### At shutdown
 

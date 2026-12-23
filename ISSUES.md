@@ -32,7 +32,10 @@ In this order. Discuss the design with the owner before coding.
    Linux tarball with `installer/install.sh`, both a fresh install and
    one over a running CloudSync (it should run `update`).
 5. **Kept folders listed in every plan** (#12).
-6. **Rename detection** (#6): move instead of upload + trash.
+6. **Install the build with rename detection (#6), start-up reminders (#17)
+   and the Linux tray icon** on both systems. All three passed live tests
+   on Fedora against `CloudSync-Test`; the tray code Windows shares
+   (`tray.go`) was only compiled there, so try its whole menu.
 7. **`client_secret.json` permissions** (#4).
 8. **Adaptive big-delete guard:** tune the threshold from the delete log
    once there is data. It must never loosen the guard silently.
@@ -48,13 +51,15 @@ In this order. Discuss the design with the owner before coding.
 | 3 | Fedora's Go is older than `go.mod` requires | fixed |
 | 4 | `client_secret.json` can be world-readable after copying | open |
 | 5 | Uploads slower than the connection allows | fixed |
-| 6 | A moved file is re-uploaded and its old copy trashed | open (by design until rename detection) |
+| 6 | A moved file is re-uploaded and its old copy trashed | fixed; verified live on Fedora |
 | 7 | An expired or revoked sign-in was retried like a network outage | fixed |
 | 8 | A computer took another's shutdown list for its own and deleted it | fixed |
 | 9 | On Windows, commands run by the Claude desktop app use a different state folder | worked around |
 | 10 | The Windows watcher could miss a change made right after it started | fixed |
 | 11 | Two tests fail on Windows because they create names Windows can't store | fixed |
 | 12 | A folder kept because it holds unsynced files is listed for removal in every plan | open |
+| 17 | Conflicts were notified once, and items that can't sync never | fixed; verified live on Fedora |
+| 18 | Stopping mid-upload could leave a duplicate file in Drive | fixed; tested with the fake Drive |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -198,14 +203,34 @@ In this order. Discuss the design with the owner before coding.
   Drive's trash for 30 days), but moved files are uploaded again, and a big
   reorganization trips the big-delete guard. The other OS then downloads the
   new paths and trashes the old copies locally.
-- **Possible fix:** rename detection, already planned as a Phase 3
-  follow-up: match a deleted path with a new one of the same size and MD5
+- **Idea:** rename detection, planned as a Phase 3 follow-up: match a deleted path with a new one of the same size and MD5
   (locally) or the same Drive file ID (remotely), and move instead of
   upload + trash (`files.update` with new parents in Drive, a rename here).
 - **Also in live mode (2026-11-10):** `cloudsync run` uploads the moved
   files and trashes the old copies a few seconds after a folder is renamed.
   Renaming a folder of more than 50 files (or 10% of the root) trips the
   guard, which then waits for `cloudsync deletes approve`.
+- **Fix (2026-12-23):** `reconcile.findMoves` turns a rename into a move of
+  the file or whole folder (rules in `DECISIONS.md`, "Renames and moves"),
+  `gdrive.Move` and `engine/moves.go` carry it out, and live mode, `plan`
+  and the shutdown list know about moves.
+  - Drive is only changed if the item still has its old name, folder and
+    content. If it was renamed, moved or deleted there meanwhile, the old
+    path is forgotten and the next run uploads the new name.
+  - When a move fails, everything planned at its new path waits for the
+    next run.
+  - A folder holding a delete that waits for the owner moves file by file,
+    so the held delete stays held.
+- **Verified live (2026-12-23)** with two scratch computers on
+  `CloudSync-Test`: files and folders moved both ways keeping their Drive
+  IDs, with nothing uploaded again, by `sync` and by `run`.
+- **Tested** with the fake Drive: both directions, nested moves, edits
+  and renames on the other side mid-run, a taken name, and a run cut off
+  before the state DB was updated.
+- **Still upload + trash:** a file renamed and edited before CloudSync looks,
+  and identical files (empty ones, say) that can't be told apart.
+- **Known limit:** renaming, on Windows, a folder that holds stand-in names
+  (#1) sends those files to Drive under the stand-in name.
 
 ## 7. An expired or revoked sign-in was retried like a network outage
 
@@ -373,3 +398,30 @@ In this order. Discuss the design with the owner before coding.
   drive it's on; `cloudsync run` notifies at once ("CloudSync can't find
   your synced folder") and keeps retrying, so a drive plugged back in still
   recovers on its own. Tested in `errors_test.go` and `scan_test.go`.
+
+## 17. Conflicts were notified once, and items that can't sync never
+
+- **Found:** 2026-12-23, when the owner asked for issues to show at every
+  boot until decided.
+- **Symptom:** a missed conflict notification never came back. Duplicate
+  names in Drive and file/folder clashes were only in `plan`.
+- **Fix:** `reminders.go` shows them at every start (rules in
+  `DECISIONS.md`, "Notifications and errors") before the catch-up, so also
+  when Drive can't be reached, and `cloudsync status` lists them.
+- **Known limits:** files renamed in two places are remembered only on the
+  computer that found it, and not when the phone's rename lands in the
+  moments between CloudSync's check and its move (both names are still kept).
+
+## 18. Stopping mid-upload could leave a duplicate file in Drive
+
+- **Found:** 2026-12-23, by reading the code while making *Pause* stop
+  uploads at once.
+- **Cause:** an upload that finished just as the run was cancelled was not
+  written to the state DB (the write was cancelled too), or its reply was
+  lost. A live pass doesn't list Drive, so the next one, such as the flush at
+  a stop, would upload the file again under the same name.
+- **Fix:** the engine records finished work even when cancelled (`dbCtx`),
+  and after a pass that didn't finish, new uploads first look for the file in
+  Drive (`Options.LookFirst`).
+- **Known limit:** if the lost upload's file is edited before the next pass,
+  the two versions become a conflict and both are kept.

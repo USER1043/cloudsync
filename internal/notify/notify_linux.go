@@ -21,6 +21,9 @@ type freedesktop struct {
 
 	mu  sync.Mutex
 	ids map[string]uint32 // notification ID per key, so a new one replaces it
+
+	trayConn *dbus.Conn // the tray icon's own connection, once it has Controls
+	tray     *trayItem
 }
 
 func newBackend() (backend, error) {
@@ -62,4 +65,43 @@ func (f *freedesktop) clear(key string) {
 	}
 }
 
-func (f *freedesktop) close() { f.conn.Close() }
+// setControls adds the tray icon with its menu.
+func (f *freedesktop) setControls(c Controls) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tray != nil {
+		f.tray.mu.Lock()
+		f.tray.controls = c
+		f.tray.mu.Unlock()
+		return nil
+	}
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return fmt.Errorf("connecting to the session bus: %w", err)
+	}
+	t, err := newTrayItem(conn, c)
+	if err != nil {
+		conn.Close()
+		return fmt.Errorf("adding the tray icon: %w", err)
+	}
+	f.trayConn, f.tray = conn, t
+	return nil
+}
+
+func (f *freedesktop) setState(st State, text string) {
+	f.mu.Lock()
+	t := f.tray
+	f.mu.Unlock()
+	if t != nil {
+		t.setState(st, text)
+	}
+}
+
+func (f *freedesktop) close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.trayConn != nil {
+		f.trayConn.Close()
+	}
+	f.conn.Close()
+}

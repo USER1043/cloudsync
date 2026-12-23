@@ -108,6 +108,11 @@ func toFile(f *drive.File, rel string) File {
 	return File{ID: f.Id, Rel: rel, MimeType: f.MimeType, MD5: f.Md5Checksum, Size: f.Size, ModTime: mt}
 }
 
+// FindFile returns the file called name directly inside parentID, or nil.
+func (c *Client) FindFile(ctx context.Context, parentID, name string) (*File, error) {
+	return c.findChild(ctx, parentID, name, false)
+}
+
 // findChild returns the item called name directly inside parentID, or nil.
 // It looks only at folders when folder is true and only at files otherwise.
 func (c *Client) findChild(ctx context.Context, parentID, name string, folder bool) (*File, error) {
@@ -304,6 +309,63 @@ func (c *Client) Update(ctx context.Context, id, localPath string, modTime time.
 		return nil
 	})
 	return out, err
+}
+
+// Move renames the Drive file or folder id from fromName to name and moves it
+// from the folder fromParent to toParent (the same folder for a plain rename),
+// keeping its ID, links, version history and modified time: one request,
+// nothing uploaded and nothing trashed. Moving a folder moves everything
+// inside it.
+//
+// It first checks that the item is still where and what CloudSync last
+// synced: not trashed, still called fromName in fromParent, and for a file
+// still with the checksum want (pass "" for a folder). Otherwise it changes nothing and
+// returns the item as it is now, with Trashed set if it is gone, and an
+// error wrapping ErrChanged. A retry that finds the move already done is
+// done.
+func (c *Client) Move(ctx context.Context, id, fromParent, fromName, toParent, name, want string) (File, error) {
+	var out File
+	err := Retry(ctx, func() error {
+		cur, parents, err := c.getParents(ctx, id)
+		if err != nil {
+			return err
+		}
+		out = cur
+		switch {
+		case !cur.Trashed && cur.Rel == name && slices.Contains(parents, toParent) && (want == "" || cur.MD5 == want):
+			return nil // an earlier attempt went through
+		case cur.Trashed || cur.Rel != fromName || !slices.Contains(parents, fromParent) || (want != "" && cur.MD5 != want):
+			return fmt.Errorf("moving %q: %w", cur.Rel, ErrChanged)
+		}
+		// Setting the modified time to what it is keeps Drive from moving
+		// it for a rename, so nothing reads the move as an edit.
+		meta := &drive.File{Name: name, ModifiedTime: cur.ModTime.UTC().Format(time.RFC3339Nano)}
+		call := c.srv.Files.Update(id, meta).Fields(fileFields).Context(ctx)
+		if toParent != fromParent {
+			call = call.AddParents(toParent).RemoveParents(fromParent)
+		}
+		res, err := call.Do()
+		if err != nil {
+			return err
+		}
+		out = toFile(res, res.Name)
+		return nil
+	})
+	return out, err
+}
+
+// getParents is get plus the folders the item is in.
+func (c *Client) getParents(ctx context.Context, id string) (File, []string, error) {
+	f, err := c.srv.Files.Get(id).Fields(fileFields + ", trashed, parents").Context(ctx).Do()
+	if isNotFound(err) {
+		return File{ID: id, Trashed: true}, nil, nil
+	}
+	if err != nil {
+		return File{}, nil, err
+	}
+	out := toFile(f, f.Name)
+	out.Trashed = f.Trashed
+	return out, f.Parents, nil
 }
 
 // get returns the file id, with Trashed set if it is in the trash or no

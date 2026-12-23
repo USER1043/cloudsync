@@ -25,7 +25,8 @@ and change one only after discussing it. Problems and open work are in
 - **Mirror semantics.** Creating, editing, renaming or deleting a file
   syncs; reading does not. Change detection uses size, mtime and MD5, never
   access events.
-- **Files only:** no symlinks, no permissions.
+- **Files only:** no symlinks (or Drive shortcuts), no permissions. Links
+  are skipped quietly, without a reminder.
 - **Git repos are skipped entirely** (any folder with `.git`); code goes
   through GitHub. Dependency and cache folders are ignored by default.
 - **Names Windows can't store are translated on Windows only.** Drive and
@@ -56,6 +57,28 @@ and change one only after discussing it. Problems and open work are in
   policy must be designed with the owner and must never loosen the guard
   silently.
 - **An edit beats a delete.** A conflict keeps both copies.
+- **Assume the user is naive.** When the two sides disagree, never resolve
+  it by letting the latest change or a delete silently win: an important
+  file could be lost. Keep both copies as a conflict for the user to
+  resolve. Only trash a file when one side deleted it and the other left
+  it untouched.
+
+## Renames and moves (`ISSUES.md` #6)
+
+- **Renames and moves sync as moves**, for files and for whole folders: a
+  move in Drive or a rename on disk, never re-upload + trash.
+- **Detection:** in Drive by file ID (a rename keeps it); locally by size
+  and MD5 of a vanished path matched to a new one, only when the match is
+  one-to-one. Anything ambiguous falls back to upload + trash.
+- **A folder whose synced files all reappear** under a new folder at the
+  same relative paths is one folder move; otherwise its files move one by
+  one.
+- **Moves are not deletes:** the big-delete guard doesn't count them.
+- **Renamed on one side, deleted on the other:** the rename wins (as an
+  edit beats a delete); the file stays under its new name.
+- **Renamed differently on both sides:** keep both names as a conflict.
+- **A move never overwrites:** a target name already taken is a conflict
+  and both copies are kept.
 
 ## When syncing happens
 
@@ -122,13 +145,20 @@ and change one only after discussing it. Problems and open work are in
   run lock to show state, and asks the sync to sync now, pause or resume
   through named events (like the stop event). Menu: status, Sync now,
   Pause/Resume, Stop/Start sync, Open folder, Open log, Start at login, Exit.
-  *Pause* keeps the process but holds uploads (a shutdown or stop still
+  *Pause* keeps the process but stops uploads at once (owner, 2026-12-23),
+  also one in progress, which starts over on resume (a shutdown or stop still
   uploads); *Stop sync* ends the process after its flush but keeps the tray
   and login entry; *Exit* stops the sync, then the tray, but keeps start at
   login. `cloudsync start` brings back whichever is missing; `stop` and
   `update` close both, since both hold the program file. A second tray
   exits at once (a lock file). At login the tray starts the sync, so Stop
   sync lasts until the next login.
+- **Linux has the same tray icon** (owner, 2026-12-23), with the same menu,
+  as a second systemd user service (`cloudsync-tray.service`). Unlike on
+  Windows, systemd starts the sync by itself and `run` shows the
+  notifications, so both work on a desktop without tray icons (GNOME needs
+  its AppIndicator extension). *Start at login* switches both services;
+  *Exit* stops both until the next login or `cloudsync start`.
 - **Scratch configs** get their own unit or entry name and program copy,
   so testing never touches the real setup.
 - **Installing is separate from `start`.** Releases are built by GitHub
@@ -153,6 +183,13 @@ and change one only after discussing it. Problems and open work are in
   Google failing 10+ min. Never for routine syncs, retries or rate limits.
   The same message at most once an hour; a resolved problem takes its
   notification down.
+- **Issues that need a decision are shown at every start until it is made**
+  (owner, 2026-12-23), even when offline: conflicts, files renamed in two
+  places, held deletes, and items that can't sync until renamed or fixed.
+  The decision is read from the files, so there is nothing to tick off: a
+  conflict is over once the file or its copy is deleted or renamed; an item
+  that can't sync, once it is fixed or in `.cloudsyncignore`. Links, and
+  files in git repos, over the size limit or ignored, are not issues.
 - **Linux:** freedesktop notifications on the session bus, from `run`.
   **Windows:** the tray process shows balloons for the warnings `run` keeps
   in `status.json` (it has no icon of its own), and takes them down when

@@ -57,8 +57,16 @@ type daemon struct {
 	stop     context.CancelFunc // ends the daemon, which then flushes
 	done     chan struct{}      // closed when the daemon has finished
 	stopping chan struct{}      // a shutdown has started
-	ctl      chan ctlOp         // requests from the tray (Windows): sync now, pause, resume
-	failing  atomic.Bool        // the last pass failed; Windows doesn't hold a shutdown for it
+	ctl      chan ctlOp         // requests from the tray: sync now, pause, resume
+
+	pauseMu    sync.Mutex         // guards the next two, and sending to ctl
+	interrupt  context.CancelFunc // stops the sync in progress; nil if none can be
+	pauseAsked bool               // a pause is in ctl, not yet taken from it
+	paused     bool               // the owner paused syncing; used only by the catch-up and the live loop
+
+	runPass func(ctx context.Context, settleFor time.Duration) (soon, failed bool, err error) // pass; tests replace it
+
+	failing atomic.Bool // the last pass failed; Windows doesn't hold a shutdown for it
 
 	id string // computerID; set by the first catch-up
 
@@ -143,7 +151,7 @@ func runRun(ctx context.Context, args []string) error {
 	if p, err := place(); err == nil {
 		// `cloudsync stop` and `update` on Windows; Linux uses SIGTERM.
 		watchStopRequests(ctx, p, stop)
-		// The tray's Sync now, Pause and Resume (Windows).
+		// The tray's Sync now, Pause and Resume.
 		watchControl(ctx, p, dm.control)
 	}
 	// On Windows the tray process shows the notifications, from the
@@ -187,12 +195,15 @@ func runRun(ctx context.Context, args []string) error {
 	return err
 }
 
-// alert shows a notification and keeps it for `cloudsync status`.
-func (dm *daemon) alert(m notify.Message) {
-	if _, err := dm.notes.Send(m); err != nil {
+// alert shows a notification and keeps it for `cloudsync status`. It reports
+// whether that worked.
+func (dm *daemon) alert(m notify.Message) bool {
+	_, err := dm.notes.Send(m)
+	if err != nil {
 		dm.logf("Couldn't show a notification: %v", err)
 	}
 	dm.st.warn(m)
+	return err == nil
 }
 
 // resolve takes down the notification under key once its problem is gone.
@@ -332,10 +343,24 @@ func count(n int, one, many string) string {
 func (dm *daemon) catchUpAll(ctx context.Context) error {
 	roots := dm.cfg.Roots
 	delay := minRetry
+	// What waits for the owner is shown first: the catch-up may take a while,
+	// or not work at all without a connection. It then brings this up to date.
+	for _, root := range roots {
+		dm.remindLocal(ctx, root)
+	}
 	for {
 		var failed []config.Root
-		for _, root := range roots {
-			s, err := dm.catchUp(ctx, root)
+		for i := 0; i < len(roots); i++ {
+			root := roots[i]
+			var s *session
+			var err error
+			if dm.interruptible(ctx, func(ctx context.Context) { s, err = dm.catchUp(ctx, root) }) && err != nil {
+				if err := dm.waitPaused(ctx, nil); err != nil {
+					return err
+				}
+				i-- // this root again
+				continue
+			}
 			switch {
 			case err == nil:
 				dm.sessions = append(dm.sessions, s)
@@ -354,12 +379,43 @@ func (dm *daemon) catchUpAll(ctx context.Context) error {
 			dm.recovered()
 			return nil
 		}
+		if err := dm.waitPaused(ctx, time.After(delay)); err != nil {
+			return err
+		}
+		roots, delay = failed, min(2*delay, maxRetry)
+	}
+}
+
+// waitPaused waits, during the catch-up at start, until it is due to be
+// tried (again): at retry, or, once the owner has paused, when they resume or
+// ask for a sync. A nil retry waits for the owner alone.
+func (dm *daemon) waitPaused(ctx context.Context, retry <-chan time.Time) error {
+	if dm.paused { // a "sync now" while paused didn't work
+		retry = nil
+		dm.st.set(statePaused, "")
+	}
+	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(delay):
+		case <-retry:
+			return nil
+		case op := <-dm.ctl:
+			dm.took(op)
+			switch op {
+			case ctlPause:
+				dm.paused, retry = true, nil
+				dm.logf("Paused, as asked: catching up with Drive waits until you resume.")
+				dm.st.set(statePaused, "")
+			case ctlResume:
+				dm.paused = false
+				dm.logf("Resumed.")
+				return nil
+			case ctlSyncNow:
+				dm.logf("Syncing now, as asked.")
+				return nil
+			}
 		}
-		roots, delay = failed, min(2*delay, maxRetry)
 	}
 }
 
@@ -412,7 +468,21 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 		return nil, err
 	}
 	dm.report(root.Name, res, start)
-	dm.afterSync(ctx, root.Name, res, db)
+	// The reminder below covers this run's conflicts along with older ones.
+	rest := *res
+	rest.Conflicted = nil
+	dm.afterSync(ctx, root.Name, &rest, db)
+	blocked := append(describeIssues("in Drive, ", in.tree.Issues), describeIssues("", res.Waiting)...)
+	open, err := dm.scanOpen(ctx, db, root, blocked) // a new scan: the sync changed files
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Failed) == 0 { // else a name may be missing only for now
+		if err := saveRenames(ctx, db, root.Name, open.renamed); err != nil {
+			return nil, err
+		}
+	}
+	reminded := dm.remind(root.Name, open, true)
 	if len(res.Failed) > 0 {
 		dm.logf("%s: %s could not be synced (listed above); CloudSync tries again at the next start, or run `cloudsync sync`.",
 			root.Name, count(len(res.Failed), "file", "files"))
@@ -426,7 +496,8 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 		return nil, err
 	}
 	s := newSession(in, l.run, base)
-	s.metaID = metaID
+	s.metaID, s.blocked, s.reminded = metaID, blocked, reminded
+	s.lookFirst = len(res.Failed) > 0
 	dm.watch(s, in)
 	dm.logf("%s: in sync; watching %s for changes.", root.Name, in.local)
 	return s, nil
@@ -444,10 +515,17 @@ func (dm *daemon) live(ctx context.Context) error {
 		sched    schedule
 		failures int
 		shutting bool // a shutdown has started: don't wait for files to settle
-		paused   bool // the owner paused syncing from the tray
 	)
-	// Right away, for changes made while the catch-up ran.
-	sched.at(time.Now())
+	pass := dm.pass
+	if dm.runPass != nil {
+		pass = dm.runPass
+	}
+	if dm.paused { // during the catch-up, which a "sync now" then finished
+		dm.st.set(statePaused, "")
+	} else {
+		// Right away, for changes made while the catch-up ran.
+		sched.at(time.Now())
+	}
 	for {
 		if due := sched.next(); due.IsZero() {
 			timer.Stop()
@@ -459,37 +537,41 @@ func (dm *daemon) live(ctx context.Context) error {
 			return dm.flush()
 		case <-dm.stopping:
 			// A shutdown overrides a pause: nothing may be left behind.
-			shutting, paused = true, false
+			shutting, dm.paused = true, false
 			sched.at(time.Now())
 		case op := <-dm.ctl:
+			dm.took(op)
 			switch op {
 			case ctlSyncNow:
 				// Also while paused: one pass, then it stays paused.
 				dm.logf("Syncing now, as asked.")
 				sched.at(time.Now())
 			case ctlPause:
-				if !paused {
-					paused = true
-					sched = schedule{}
-					dm.logf("Paused, as asked: changes are not uploaded until you resume.")
-					dm.st.set(statePaused, "")
+				if shutting {
+					continue // the last uploads go first
 				}
+				if !dm.paused {
+					dm.paused = true
+					dm.logf("Paused, as asked: changes are not uploaded until you resume.")
+				}
+				sched = schedule{}
+				dm.st.set(statePaused, "")
 			case ctlResume:
-				if paused {
-					paused = false
+				if dm.paused {
+					dm.paused = false
 					dm.logf("Resumed: catching up with changes made while paused.")
 					// A full rescan, so nothing made during the pause is missed.
 					sched.at(time.Now())
 				}
 			}
 		case <-dm.w.C():
-			if failures == 0 && !paused { // otherwise the retry picks it up
+			if failures == 0 && !dm.paused { // otherwise the retry picks it up
 				sched.change(time.Now())
 			}
 		case err := <-dm.w.Errors():
 			dm.logf("Watching for changes: %v. Changes there are picked up by the next rescan.", err)
 		case <-hourly.C:
-			if failures == 0 && !paused {
+			if failures == 0 && !dm.paused {
 				sched.at(time.Now())
 			}
 		case <-timer.C:
@@ -498,7 +580,15 @@ func (dm *daemon) live(ctx context.Context) error {
 			if shutting {
 				settleFor = 0
 			}
-			soon, failed, err := dm.pass(ctx, settleFor)
+			var soon, failed bool
+			var err error
+			run := func(ctx context.Context) { soon, failed, err = pass(ctx, settleFor) }
+			if shutting {
+				run(ctx) // a shutdown overrides a pause
+			} else if dm.interruptible(ctx, run) && err != nil {
+				dm.logf("Stopped what was being uploaded; it starts again when you resume.")
+				continue // the pause is next in dm.ctl
+			}
 			dm.failing.Store(err != nil || failed)
 			if dm.guard != nil {
 				dm.guard.Recheck()
@@ -518,18 +608,18 @@ func (dm *daemon) live(ctx context.Context) error {
 					dm.logf("Trying the failed files again in %s.", delay)
 					dm.st.set("retrying files that failed", "")
 				}
-				if !paused {
+				if !dm.paused {
 					sched.at(time.Now().Add(delay))
 				}
 			default:
 				failures = 0
 				dm.recovered()
-				if soon && !paused {
+				if soon && !dm.paused {
 					// A file was still being written; look again once it settles.
 					sched.at(time.Now().Add(settle + 500*time.Millisecond))
 				}
 			}
-			if paused {
+			if dm.paused {
 				// A "sync now" while paused: the pass is done, the pause isn't.
 				dm.st.set(statePaused, "")
 			}
@@ -733,6 +823,13 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 		return false, false, err
 	}
 	dm.watch(s, l.in)
+	// Reminders go as soon as their issue is dealt with. They are shown at
+	// start only, or here if the desktop wasn't ready to show them then.
+	open, err := findOpen(ctx, db, s.root.Name, l.in.scan, s.blocked)
+	if err != nil {
+		return false, false, err
+	}
+	s.reminded = dm.remind(s.root.Name, open, !s.reminded)
 	if len(l.run.Actions) == 0 && len(l.hold) == 0 {
 		// Nothing to do, but a problem may have gone away meanwhile: held
 		// deletes answered, a failing file fixed or removed.
@@ -759,7 +856,11 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 	}
 	start := time.Now()
 	res, err := runLater(ctx, dm.log, l, dm.d, db)
+	s.lookFirst = err != nil || len(res.Failed) > 0
 	if err != nil {
+		if res != nil && len(res.Conflicted) > 0 { // found before it was cut short
+			dm.afterSync(context.WithoutCancel(ctx), s.root.Name, &engine.Result{Conflicted: res.Conflicted}, db)
+		}
 		return false, false, err
 	}
 	dm.report(s.root.Name, res, start)
@@ -802,6 +903,8 @@ func (dm *daemon) report(root string, res *engine.Result, start time.Time) {
 	}
 	add(res.Uploaded, "uploaded")
 	add(res.Downloaded, "downloaded")
+	add(res.Moved, "renamed or moved here")
+	add(res.MovedInDrive, "renamed or moved in Drive")
 	add(res.Trashed, "moved to "+trashName())
 	add(res.TrashedInDrive, "moved to Drive's trash")
 	add(res.Conflicts, "conflicts (both copies kept)")

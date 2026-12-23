@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,7 +14,7 @@ import (
 	"github.com/USER1043/cloudsync/internal/notify"
 )
 
-// ctlOp is something the tray (Windows) asks the running sync to do.
+// ctlOp is something the tray asks the running sync to do.
 type ctlOp int
 
 const (
@@ -58,13 +59,51 @@ func readStatus(dir string) runStatus {
 	return st
 }
 
-// control passes op to the live loop. It never waits: a full queue means
-// the loop is busy with a pass and the owner is clicking impatiently.
+// control passes op to the loop that is running. It never waits: a full
+// queue means the loop is busy and the owner is clicking impatiently. A pause
+// also interrupts the sync in progress.
 func (dm *daemon) control(op ctlOp) {
+	dm.pauseMu.Lock()
+	defer dm.pauseMu.Unlock()
 	select {
 	case dm.ctl <- op:
 	default:
+		return
 	}
+	if op == ctlPause {
+		dm.pauseAsked = true
+		if dm.interrupt != nil {
+			dm.interrupt()
+			dm.st.set("pausing", "")
+		}
+	}
+}
+
+// took notes that the loop has taken op from the queue.
+func (dm *daemon) took(op ctlOp) {
+	if op == ctlPause {
+		dm.pauseMu.Lock()
+		dm.pauseAsked = false
+		dm.pauseMu.Unlock()
+	}
+}
+
+// interruptible runs work, which a pause cuts short, and reports whether one
+// did. A pause that is still in the queue does so right away.
+func (dm *daemon) interruptible(ctx context.Context, work func(context.Context)) (interrupted bool) {
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dm.pauseMu.Lock()
+	dm.interrupt = cancel
+	if dm.pauseAsked {
+		cancel()
+	}
+	dm.pauseMu.Unlock()
+	work(wctx)
+	dm.pauseMu.Lock()
+	dm.interrupt = nil
+	dm.pauseMu.Unlock()
+	return wctx.Err() != nil && ctx.Err() == nil
 }
 
 // trayState is the colour the tray icon should have for the status that

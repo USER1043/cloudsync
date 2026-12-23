@@ -32,6 +32,7 @@ type Result struct {
 	Repos    []string       // folders skipped because they are git repositories
 	Ignored  []string       // entries skipped by ignore rules; folders end in "/"
 	TooLarge []File         // files over the size limit
+	Links    []string       // symlinks, junctions, devices and sockets: never synced
 	Issues   []filter.Issue // entries that cannot be synced as they are
 
 	// Matcher is the scan's matcher plus every .cloudsyncignore found, for
@@ -103,6 +104,18 @@ func Scan(root string, m *filter.Matcher, names *winname.Map) (*Result, error) {
 			res.Ignored = append(res.Ignored, rel)
 			return nil
 		}
+		if !isDir && !d.Type().IsRegular() {
+			// Windows junctions (links to folders) are "irregular", but so
+			// may be a real file stored in an unusual way: report that one.
+			if d.Type()&fs.ModeIrregular != 0 {
+				if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+					res.Issues = append(res.Issues, filter.Issue{Rel: rel, Reason: "unusual kind of file; not synced"})
+					return nil
+				}
+			}
+			res.Links = append(res.Links, rel)
+			return nil
+		}
 		if reason := checkPath(rel, name); reason != "" {
 			res.Issues = append(res.Issues, filter.Issue{Rel: rel, Reason: reason})
 			if isDir {
@@ -111,8 +124,7 @@ func Scan(root string, m *filter.Matcher, names *winname.Map) (*Result, error) {
 			return nil
 		}
 
-		switch {
-		case isDir:
+		if isDir {
 			if isRepo(p) {
 				res.Repos = append(res.Repos, rel)
 				return fs.SkipDir
@@ -122,23 +134,18 @@ func Scan(root string, m *filter.Matcher, names *winname.Map) (*Result, error) {
 			// Rules in this folder's .cloudsyncignore apply to everything below it,
 			// which WalkDir visits next.
 			return loadIgnoreFile(m, p, rel)
-		case d.Type().IsRegular():
-			fi, err := d.Info()
-			if err != nil {
-				res.Issues = append(res.Issues, filter.Issue{Rel: rel, Reason: err.Error()})
-				return nil
-			}
-			f := File{Rel: rel, Size: fi.Size(), ModTime: fi.ModTime()}
-			if m.TooLarge(f.Size) {
-				res.TooLarge = append(res.TooLarge, f)
-				return nil
-			}
-			res.Files = append(res.Files, f)
-		case d.Type()&fs.ModeSymlink != 0:
-			res.Issues = append(res.Issues, filter.Issue{Rel: rel, Reason: "symlink; only regular files are synced"})
-		default:
-			res.Issues = append(res.Issues, filter.Issue{Rel: rel, Reason: "special file (junction, device or socket); not synced"})
 		}
+		fi, err := d.Info()
+		if err != nil {
+			res.Issues = append(res.Issues, filter.Issue{Rel: rel, Reason: err.Error()})
+			return nil
+		}
+		f := File{Rel: rel, Size: fi.Size(), ModTime: fi.ModTime()}
+		if m.TooLarge(f.Size) {
+			res.TooLarge = append(res.TooLarge, f)
+			return nil
+		}
+		res.Files = append(res.Files, f)
 		return nil
 	})
 	if err != nil {

@@ -200,10 +200,11 @@ func (t *tray) setState(st State, text string) {
 	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&d)))
 }
 
-func (t *tray) setControls(c Controls) {
+func (t *tray) setControls(c Controls) error {
 	t.cmu.Lock()
+	defer t.cmu.Unlock()
 	t.controls = c
-	t.cmu.Unlock()
+	return nil
 }
 
 // add puts the icon in the notification area.

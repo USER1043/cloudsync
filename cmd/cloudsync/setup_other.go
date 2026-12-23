@@ -31,4 +31,9 @@ func watchStopRequests(context.Context, placement, func()) {}
 
 const trayOwnsNotices = false
 
+const (
+	hasTray  = false
+	trayHint = ""
+)
+
 func watchControl(context.Context, placement, func(ctlOp)) {}

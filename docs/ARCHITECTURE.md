@@ -31,15 +31,17 @@ Commands: `login`, `logout`, `whoami`, `init`, `plan`, `sync`, `deletes`,
 | `twoway.go` | Later syncs: `planLater` (root-folder checks, `reconcile.Reconcile` with `Skips`, `Gate`), `syncLater`/`runLater` (delete log, held deletes, `engine.Sync`) |
 | `deletes.go` | `deletes`, `deletes approve`, `deletes cancel`. Approve and cancel run a full sync with that answer, so held deletes are re-checked first |
 | `run.go` | `cloudsync run`: catch-up per root with retries, then a loop: `internal/watch` signal → `schedule` (3 s quiet, 30 s cap) → live pass; hourly rescan; flush at exit; `fatal` vs retried errors. Also `alert`/`resolve`, `trouble`/`recovered` (quiet until offline 30 min or failing 10 min), `afterSync` (held deletes, conflicts, failing files), `shutdownStarting`, `holding`, `flush` (40 s, skipped at once if `Ping` fails) |
-| `live.go` | `planLive` rescans and reconciles against the state DB standing in for Drive (`treeFromBase`), so a live pass only uploads or trashes in Drive. It skips held deletes, files changed in the last 2 s and the `session`'s unsynced Drive paths; its held deletes join the pending question (`later.live`) |
+| `live.go` | `planLive` rescans and reconciles against the state DB standing in for Drive (`treeFromBase`), so a live pass only uploads, moves or trashes in Drive. It skips held deletes, files changed in the last 2 s and the `session`'s unsynced Drive paths; its held deletes join the pending question (`later.live`) |
+| `reminders.go` | Issues shown at every start until the owner decides: `findOpen` works them out from the scan (conflict copies by name, `engine.ConflictOriginal`) and the state DB (files renamed in two places, `renamed_twice:<root>`); `remind` shows them, or takes them down when over |
 | `pending.go` | The unsynced-files list saved at shutdown; `catchUp` warns about other computers' stale lists (`warnStale`) and removes this computer's own |
 | `errors.go` | `classify`/`describe` turn errors into plain words with a fix (offline, Google failing, rate limit, sign-in, Drive full, root folder, local file problems). Used for logs, `main`'s errors and `engine.Options.Explain` |
 | `status.go` | `statusKeeper` writes `status.json` in the state folder (state, detail, recent warnings); `run.lock` marks `run` as running (one instance); `cloudsync status` |
 | `setup.go` | `start`/`stop`/`update`, `place` (usual vs scratch placement), the `service` interface |
-| `setup_linux.go` | systemd user unit |
+| `setup_linux.go` | Two systemd user units: the sync and the tray icon |
 | `setup_windows.go` | Startup entry (runs `tray`), windowless copy, named events (stop, trayexit, syncnow, pause, resume), `launchTray/launchRun/haltRun`, `run --log-file` and `tray` with `--config/--state-dir` |
-| `tray_windows.go` | `cloudsync tray`: the icon's process. Takes `tray.lock`, starts `run`, polls `status.json` every second for the icon state and new warnings (balloons), builds the menu's `Controls` |
-| `control.go` | Tray helpers that need no Windows: `trayState`, `statusLine`, `warningDiff`, `tray.lock`, `readStatus`, and `ctlOp` (sync now / pause / resume) that `run`'s live loop handles |
+| `tray.go` | `cloudsync tray`: the icon's process. Takes `tray.lock`, polls `status.json` every second for the icon state, builds the menu's `Controls`, and acts through a `traySystem`. On Windows it also starts `run` and shows new warnings (balloons) |
+| `tray_windows.go`, `tray_linux.go` | The `traySystem` of each: named events and Explorer; systemctl, `xdg-open`, the journal, and a session-bus object in `run` for sync now, pause and resume |
+| `control.go` | Tray helpers that need no Windows: `trayState`, `statusLine`, `warningDiff`, `tray.lock`, `readStatus`, and `ctlOp` (sync now / pause / resume) that `run`'s live loop (and `waitPaused` during the catch-up) handles; `interruptible` lets a pause cancel the work in progress |
 | `pe.go` | `makeWindowless`: patches the PE subsystem, like `editbin` |
 | `logfile.go` | Rotating log, 5 MB + 1 old |
 | `version.go` | Git commit as the version (`buildVersion`) |
@@ -76,7 +78,7 @@ Drive v3:
 - Listing: `ListTree`, `Tree.Filter`, `HasChildren`, `Stat`.
 - Transfers: chunked resumable uploads (8 MiB chunks), downloads, `Update`
   in place (refuses with `ErrChanged` if Drive's copy isn't the last-synced
-  checksum), `Trash`. `countingTransport` counts upload progress.
+  checksum), `Move` (same check, plus name and parent), `Trash`. `countingTransport` counts upload progress.
 - `Retry`: backoff on 429, 5xx, rate-limit 403 and network errors; never
   on a refused sign-in. `Temporary` and `SignInRejected` classify errors.
 - `small.go`: `ReadSmall`, `WriteSmall`, `RemoveSmall`, `Ping`.
@@ -91,7 +93,7 @@ names no system can sync.
 
 Windows stand-in names: `Encode` (pure), and `Map` (true path ↔ local
 name, case-insensitive taken names, `Found` for scans, `Assign` for new
-entries). A nil `*Map` is the identity, used on Linux.
+entries, `Move` for renames). A nil `*Map` is the identity, used on Linux.
 
 ### `internal/localfs`
 
@@ -109,6 +111,9 @@ The planner for later syncs.
 - `Reconcile`: a pure three-way comparison of scan, Drive tree and base
   into actions (upload, download, trash here or in Drive, conflict,
   folders, record, forget, wait).
+- `findMoves` (`moves.go`) runs first: it finds renamed files and folders
+  and applies them to its view, so the other actions use the paths as they
+  are after the moves.
 - `Skip` keeps paths that are missing for other reasons from being
   trashed. `Skips` builds it from the scan and Drive tree (repos, too
   large, unreadable, Drive duplicates, Google Docs, Drive-side filtered).
@@ -121,6 +126,9 @@ The planner for later syncs.
 Carries out a plan: `FirstSync` from `plan`, `Sync` from `reconcile`; both
 run the same actions.
 
+- Moves first (`moves.go`): folders outermost first, then, once new folders
+  exist, files. After a failed move, actions at its new path are left for
+  the next run.
 - Folders a depth at a time, each depth in parallel.
 - Then 8 parallel transfers, largest first, MD5-verified.
 - Atomic downloads (`.name.cloudsync-partial`, then rename), keep-both
@@ -145,7 +153,7 @@ SQLite (`modernc.org/sqlite`), schema v2 (migrates v1).
 | Table | Holds |
 |---|---|
 | `items` | Per root/rel: drive_id, size, md5, local_mtime, local_name (Windows stand-in) |
-| `meta` | Drive changes token, `first_sync_done:<root>`, `root_folder_id:<root>`, `computer_id` |
+| `meta` | Drive changes token, `first_sync_done:<root>`, `root_folder_id:<root>`, `renamed_twice:<root>`, `computer_id` |
 | `delete_log` | Each run's deletes, root size, whether the guard held them and the owner's answer (auto, pending, approved, cancelled, superseded) |
 | `held_deletes` | The pending event's deletes; one pending event per root |
 
@@ -172,7 +180,8 @@ Desktop notifications with no repeats: the same key and text at most once
 an hour; a new message replaces its key's last one; `Clear` when the
 problem is gone; a nil `*Notifier` is a no-op. Linux:
 `org.freedesktop.Notifications` on the session bus (critical ones stay
-until dismissed). Windows: a tray icon (`Shell_NotifyIconW`) on a hidden
+until dismissed), and in `tray_linux.go` a StatusNotifierItem icon with a
+dbusmenu menu, tested on a private `dbus-daemon`. Windows: a tray icon (`Shell_NotifyIconW`) on a hidden
 window; balloons show as notifications. The icon also has a right/left-click
 menu (`menu.go`: `Controls`, `Snapshot`, the pure `buildMenu` and
 `choose`; `menu_windows.go` draws it with `TrackPopupMenu`) and a colour

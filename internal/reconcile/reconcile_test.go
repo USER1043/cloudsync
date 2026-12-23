@@ -52,6 +52,9 @@ func hasher(content map[string]string) (Hasher, map[string]int) {
 func summary(p *Plan) string {
 	var b strings.Builder
 	for _, a := range p.Actions {
+		if a.From != "" {
+			b.WriteString(a.From + "->")
+		}
 		b.WriteString(a.Rel + "=" + a.Op.String())
 		if a.DriveID != "" && (a.Op == Upload || a.Op == Download || a.Op == TrashRemote) {
 			b.WriteString("(" + a.DriveID + ")")

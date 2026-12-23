@@ -297,3 +297,51 @@ func TestLogWriter(t *testing.T) {
 		t.Errorf("line has no timestamp: %q", lines[0])
 	}
 }
+
+func TestPlanLiveFolderRename(t *testing.T) {
+	f := newLiveFixture(t)
+	f.dir("Old", false)
+	f.synced("Old/a.txt", "alpha", false)
+	f.synced("Old/b.txt", "beta", false)
+	if err := os.Remove(filepath.Join(f.local, "Old")); err != nil {
+		t.Fatal(err)
+	}
+	f.write("New/a.txt", "alpha", f.old)
+	f.write("New/b.txt", "beta", f.old)
+	f.write("New/c.txt", "gamma", f.old)
+
+	l, _ := f.plan(settle)
+	if got, want := opsOf(l.run.Actions), []string{"move in Drive New id-Old", "upload New/c.txt"}; !slices.Equal(got, want) || len(l.hold) != 0 {
+		t.Errorf("plan = %q (%d held), want %q", got, len(l.hold), want)
+	}
+	// At a shutdown the renamed folder's files are listed, each once.
+	var paths []string
+	for _, e := range pendingFrom(l, "c", time.Now()).Files {
+		paths = append(paths, e.Path)
+	}
+	if want := []string{"New/a.txt", "New/b.txt", "New/c.txt"}; !slices.Equal(paths, want) {
+		t.Errorf("pending = %q, want %q", paths, want)
+	}
+	var b bytes.Buffer
+	l.in.root = config.Root{Name: "R", Remote: "CloudSync/R"}
+	printLater(&b, l, listLimit)
+	if !strings.Contains(b.String(), "Old/ -> New/ (2 files inside)") {
+		t.Errorf("plan output lacks the move:\n%s", b.String())
+	}
+}
+
+func TestNewSessionAfterMove(t *testing.T) {
+	in := &inspection{tree: &gdrive.Tree{
+		Files:   []gdrive.File{{Rel: "Old/a.txt"}, {Rel: "stuck.txt"}},
+		Folders: []gdrive.File{{Rel: "Old"}},
+		Native:  []gdrive.File{{Rel: "Old/Notes"}},
+	}}
+	run := &reconcile.Plan{Actions: []reconcile.Action{
+		{From: "Old", Rel: "New", Op: reconcile.MoveRemote, Dir: true},
+		{From: "stuck.txt", Rel: "moved.txt", Op: reconcile.MoveRemote}, // failed
+	}}
+	s := newSession(in, run, []state.Item{{Rel: "New", IsDir: true}, {Rel: "New/a.txt"}, {Rel: "stuck.txt"}})
+	if len(s.unsynced) != 1 || !s.unsynced["New/Notes"] {
+		t.Errorf("unsynced = %v, want only New/Notes", s.unsynced)
+	}
+}

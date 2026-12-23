@@ -63,6 +63,11 @@ func (s *startupEntry) valueName() string {
 // notifications, from the warnings `run` keeps in its status file.
 const trayOwnsNotices = true
 
+const (
+	hasTray  = true
+	trayHint = "in the taskbar's hidden icons (the ^ arrow)"
+)
+
 // flags select a scratch config. A Startup entry can't set environment
 // variables, so they are passed as flags.
 func (s *startupEntry) flags() []string {

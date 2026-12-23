@@ -33,6 +33,8 @@ type fakeDrive struct {
 	dupes            int      // CreateFolder calls where the folder already existed
 	uploads          []string // uploaded names, in the order they started
 	updates          int      // Update calls that replaced content
+	moves            int      // Move calls that moved something
+	uploaded         func()   // called as an upload finishes, if set
 }
 
 type node struct {
@@ -103,6 +105,9 @@ func (f *fakeDrive) Upload(_ context.Context, parentID, name, localPath string, 
 	defer f.mu.Unlock()
 	f.uploads = append(f.uploads, name)
 	id := f.add(&node{parent: parentID, name: name, data: data, mod: mod})
+	if f.uploaded != nil {
+		f.uploaded()
+	}
 	return gdrive.File{ID: id, Rel: name, MD5: md5hex(data), Size: int64(len(data)), ModTime: mod}, nil
 }
 
@@ -132,6 +137,34 @@ func (f *fakeDrive) Update(_ context.Context, id, localPath string, mod time.Tim
 	f.updates++
 	n.data, n.mod = data, mod
 	return gdrive.File{ID: id, Rel: n.name, MD5: md5hex(data), Size: int64(len(data)), ModTime: mod}, nil
+}
+
+func (f *fakeDrive) Move(_ context.Context, id, fromParent, fromName, toParent, name, want string) (gdrive.File, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := f.nodes[id]
+	cur := gdrive.File{ID: id, Rel: n.name, Size: int64(len(n.data)), ModTime: n.mod, Trashed: n.trashed}
+	if !n.folder {
+		cur.MD5 = md5hex(n.data)
+	}
+	if n.trashed || n.parent != fromParent || n.name != fromName || (want != "" && cur.MD5 != want) {
+		return cur, gdrive.ErrChanged
+	}
+	f.moves++
+	n.parent, n.name = toParent, name
+	cur.Rel = name
+	return cur, nil
+}
+
+func (f *fakeDrive) FindFile(_ context.Context, parentID, name string) (*gdrive.File, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, n := range f.nodes {
+		if !n.folder && !n.trashed && n.parent == parentID && n.name == name {
+			return &gdrive.File{ID: id, Rel: name, MD5: md5hex(n.data), Size: int64(len(n.data)), ModTime: n.mod}, nil
+		}
+	}
+	return nil, nil
 }
 
 func (f *fakeDrive) Trash(_ context.Context, id string) error {
@@ -226,7 +259,8 @@ type fixture struct {
 	// windows makes sync act like CloudSync on Windows: names Windows
 	// can't store get stand-ins, loaded from the state DB on each run.
 	windows bool
-	workers int // engine.Options.Workers; 0 for the default
+	workers int          // engine.Options.Workers; 0 for the default
+	names   *winname.Map // resync uses these stand-ins, if set
 
 	trashDir string   // the fake OS trash used by resync
 	trashed  []string // names moved there, in order
@@ -423,6 +457,26 @@ func TestConflictName(t *testing.T) {
 	}
 }
 
+func TestConflictOriginal(t *testing.T) {
+	fx := newFixture(t)
+	s := &run{opt: Options{Local: fx.local, Label: "Linux"}, now: time.Now()}
+	for _, rel := range []string{"a.txt", "D/no extension", ".bashrc", "v1.2 notes", "D.d/x.tar.gz", "r (conflict Windows 2026-10-27 1432).docx"} {
+		for range 2 { // the second copy gets a number
+			c := s.conflictName(rel)
+			if got, ok := ConflictOriginal(c); !ok || got != rel {
+				t.Errorf("ConflictOriginal(%q) = %q, %v; want %q", c, got, ok, rel)
+			}
+			fx.write(c, "x")
+		}
+		if strings.Contains(rel, "conflict") {
+			continue
+		}
+		if got, ok := ConflictOriginal(rel); ok {
+			t.Errorf("ConflictOriginal(%q) = %q; it is no copy", rel, got)
+		}
+	}
+}
+
 func TestUploadsNamesWindowsCannotStore(t *testing.T) {
 	// On Linux, such names go to Drive exactly as they are.
 	if runtime.GOOS == "windows" {
@@ -589,7 +643,7 @@ func (fx *fixture) resync(between func()) (*Result, *reconcile.Plan) {
 	fx.t.Helper()
 	ctx := context.Background()
 	m, _ := filter.New(filter.DefaultIgnore)
-	scan, err := localfs.Scan(fx.local, m, nil)
+	scan, err := localfs.Scan(fx.local, m, fx.names)
 	if err != nil {
 		fx.t.Fatal(err)
 	}
@@ -601,7 +655,7 @@ func (fx *fixture) resync(between func()) (*Result, *reconcile.Plan) {
 	p := reconcile.Reconcile(reconcile.Input{
 		Local: scan.Files, LocalDirs: scan.Dirs, Remote: tree.Files, RemoteDirs: tree.Folders, Base: base,
 		Hash: func(rel string) (string, error) {
-			return localfs.MD5File(filepath.Join(fx.local, filepath.FromSlash(rel)))
+			return localfs.MD5File(filepath.Join(fx.local, filepath.FromSlash(fx.names.Local(rel))))
 		},
 	})
 	if between != nil {
@@ -611,7 +665,7 @@ func (fx *fixture) resync(between func()) (*Result, *reconcile.Plan) {
 		fx.trashDir = fx.t.TempDir()
 	}
 	res, err := Sync(ctx, fx.drive, fx.db, Options{
-		Root: "MyFiles", Local: fx.local, RootID: fx.rootID, Label: "Linux",
+		Root: "MyFiles", Local: fx.local, RootID: fx.rootID, Label: "Linux", Names: fx.names,
 		Trash: func(p string) error {
 			fx.trashMu.Lock() // called by parallel workers
 			defer fx.trashMu.Unlock()

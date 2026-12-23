@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -39,6 +40,8 @@ type Remote interface {
 	Upload(ctx context.Context, parentID, name, localPath string, modTime time.Time, md5sum string, progress func(sent int64)) (gdrive.File, error)
 	Update(ctx context.Context, id, localPath string, modTime time.Time, md5sum, want string, progress func(sent int64)) (gdrive.File, error)
 	Download(ctx context.Context, id string, w io.Writer) error
+	Move(ctx context.Context, id, fromParent, fromName, toParent, name, want string) (gdrive.File, error)
+	FindFile(ctx context.Context, parentID, name string) (*gdrive.File, error)
 	Trash(ctx context.Context, id string) error
 	HasChildren(ctx context.Context, id string) (bool, error)
 }
@@ -56,6 +59,12 @@ type Options struct {
 	// on Linux). It must be the Map the scan was made with. Plans and the
 	// state DB use true paths; Names turns them into local ones.
 	Names *winname.Map
+
+	// LookFirst checks, before uploading a new file, whether Drive has one of
+	// that name already. Set it when the plan was made without listing Drive
+	// and an earlier run was cut short: that run's upload may have arrived
+	// without CloudSync hearing about it.
+	LookFirst bool
 
 	// Trash moves a local file to the OS trash; trash.Move if nil. It is
 	// called from parallel workers.
@@ -85,6 +94,7 @@ type Progress struct {
 type Result struct {
 	Uploaded, Downloaded, InSync, Conflicts, Folders int
 	Trashed, TrashedInDrive                          int // files moved to the local trash and to Drive's
+	Moved, MovedInDrive                              int // files and whole folders renamed or moved here and in Drive
 	FoldersRemoved                                   int // empty folders removed here or in Drive
 	Bytes                                            int64
 	Failed                                           []filter.Issue
@@ -125,9 +135,10 @@ func FirstSync(ctx context.Context, r Remote, db *state.DB, opt Options, scan *l
 }
 
 // Sync carries out a plan from reconcile.Reconcile, in this order: state-only
-// records, folders to create, then transfers and file trashes in parallel
-// (largest first), then empty folders to remove, deepest first. If the
-// big-delete guard holds the plan, pass the rest from SplitDeletes.
+// folder moves, folders to create, file moves, state-only records, then
+// transfers and file trashes in parallel (largest first), then empty folders
+// to remove, deepest first. A move that fails leaves its new path alone until
+// the next run. If the big-delete guard holds the plan, pass the rest from SplitDeletes.
 //
 // Every change is checked against what the plan saw, so nothing made since is
 // lost: a local file edited after the scan is neither overwritten nor
@@ -167,7 +178,7 @@ func execute(ctx context.Context, r Remote, db *state.DB, opt Options, scan *loc
 		opt.Explain = error.Error
 	}
 	s := &run{
-		ctx: ctx, r: r, db: db, opt: opt, now: time.Now(),
+		ctx: ctx, dbCtx: context.WithoutCancel(ctx), r: r, db: db, opt: opt, now: time.Now(),
 		local:    make(map[string]localfs.File, len(scan.Files)),
 		remote:   make(map[string]gdrive.File, len(tree.Files)),
 		folders:  map[string]string{"": opt.RootID},
@@ -184,8 +195,18 @@ func execute(ctx context.Context, r Remote, db *state.DB, opt Options, scan *loc
 		s.folders[f.Rel] = f.ID
 	}
 
-	if err := s.makeFolders(acts, remoteDirs, localDirs); err != nil {
+	// The rest of the plan uses paths as they are after the moves.
+	left, err := s.moveFolders(acts)
+	if err != nil {
 		return &s.res, err
+	}
+	acts = left.actions(acts)
+	if err := s.makeFolders(acts, left.paths(remoteDirs), left.paths(localDirs)); err != nil {
+		return &s.res, err
+	}
+	acts = s.moveFiles(acts).actions(acts)
+	if ctx.Err() != nil {
+		return &s.res, ctx.Err()
 	}
 
 	// Choose every new local name before the transfers run in parallel, so
@@ -195,13 +216,15 @@ func execute(ctx context.Context, r Remote, db *state.DB, opt Options, scan *loc
 		switch {
 		case a.Op == reconcile.MkdirLocal || a.Op == reconcile.MkdirRemote:
 			continue // done by makeFolders
+		case isMove(a):
+			continue // done above
 		case a.Op == reconcile.Record:
 			if err := s.recordSame(a); err != nil {
 				return &s.res, err
 			}
 			continue
 		case a.Op == reconcile.Forget:
-			if err := s.db.Delete(ctx, opt.Root, a.Rel); err != nil {
+			if err := s.db.Delete(s.dbCtx, opt.Root, a.Rel); err != nil {
 				return &s.res, err
 			}
 			continue
@@ -263,10 +286,13 @@ func moved(a reconcile.Action) int64 {
 
 type run struct {
 	ctx context.Context
-	r   Remote
-	db  *state.DB
-	opt Options
-	now time.Time
+	// dbCtx is ctx without its cancellation: what was done just as the run
+	// was stopped must still be recorded, or it would be done again.
+	dbCtx context.Context
+	r     Remote
+	db    *state.DB
+	opt   Options
+	now   time.Time
 
 	local   map[string]localfs.File
 	remote  map[string]gdrive.File
@@ -330,13 +356,34 @@ func (s *run) makeFolders(acts []reconcile.Action, remoteDirs, localDirs []strin
 		addWithParents(d)
 	}
 	for _, a := range acts {
-		if a.Op == reconcile.Upload || a.Op == reconcile.Conflict {
+		if a.Op == reconcile.Upload || a.Op == reconcile.Conflict || a.Op == reconcile.MoveRemote {
 			addWithParents(path.Dir(a.Rel))
 		}
 	}
-	// Create the missing Drive folders a depth at a time, the folders of each
-	// depth in parallel. Nothing can exist yet inside a folder created in this
-	// run, so its subfolders skip the lookup.
+	if err := s.makeDriveFolders(need); err != nil {
+		return err
+	}
+
+	local := slices.Sorted(slices.Values(localDirs)) // parents first
+	for _, rel := range local {
+		s.opt.Names.Assign(rel)
+		if err := os.MkdirAll(s.abs(rel), 0o755); err != nil {
+			return err
+		}
+		need[rel] = true
+	}
+	for _, rel := range slices.Sorted(maps.Keys(need)) {
+		if err := s.record(state.Item{Root: s.opt.Root, Rel: rel, DriveID: s.folders[rel], IsDir: true, SyncedAt: s.now.Unix()}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// makeDriveFolders creates the folders of need that Drive doesn't have, a
+// depth at a time, the folders of each depth in parallel. Nothing can exist
+// yet inside a folder created in this run, so its subfolders skip the lookup.
+func (s *run) makeDriveFolders(need map[string]bool) error {
 	var levels [][]string
 	for rel := range need {
 		if _, ok := s.folders[rel]; ok {
@@ -352,20 +399,6 @@ func (s *run) makeFolders(acts []reconcile.Action, remoteDirs, localDirs []strin
 	for _, level := range levels {
 		sort.Strings(level)
 		if err := s.createFolders(level, created); err != nil {
-			return err
-		}
-	}
-
-	local := slices.Sorted(slices.Values(localDirs)) // parents first
-	for _, rel := range local {
-		s.opt.Names.Assign(rel)
-		if err := os.MkdirAll(s.abs(rel), 0o755); err != nil {
-			return err
-		}
-		need[rel] = true
-	}
-	for _, rel := range slices.Sorted(maps.Keys(need)) {
-		if err := s.record(state.Item{Root: s.opt.Root, Rel: rel, DriveID: s.folders[rel], IsDir: true, SyncedAt: s.now.Unix()}); err != nil {
 			return err
 		}
 	}
@@ -411,7 +444,7 @@ func (s *run) createFolders(rels []string, created map[string]bool) error {
 // has one.
 func (s *run) record(it state.Item) error {
 	it.LocalName = s.opt.Names.StandIn(it.Rel)
-	return s.db.Put(s.ctx, it)
+	return s.db.Put(s.dbCtx, it)
 }
 
 // recordSame records a path that already matches on both sides.
@@ -439,7 +472,7 @@ func (s *run) do(a reconcile.Action) {
 		if a.DriveID != "" {
 			n, did, err = s.update(a.Rel, a.DriveID, track)
 		} else {
-			n, err = s.upload(a.Rel, track)
+			n, did, err = s.uploadNew(a.Rel, track)
 		}
 	case reconcile.Download:
 		n, err = s.download(a.Rel, s.remote[a.Rel], track)
@@ -528,13 +561,46 @@ func (s *run) upload(rel string, track func(int64)) (int64, error) {
 	return s.uploaded(rel, abs, before, sum, f)
 }
 
+// uploadNew is upload for a planned new file. With Options.LookFirst it uses
+// a copy that is already in Drive, or keeps both if that one differs. It
+// returns what it ended up doing.
+func (s *run) uploadNew(rel string, track func(int64)) (int64, reconcile.Op, error) {
+	if s.opt.LookFirst {
+		parent, name := splitRel(rel)
+		f, err := s.r.FindFile(s.ctx, s.folders[parent], name)
+		if err != nil {
+			return 0, reconcile.Upload, err
+		}
+		if f != nil {
+			abs := s.abs(rel)
+			before, err := os.Stat(abs)
+			if err != nil {
+				return 0, reconcile.Upload, err
+			}
+			sum, err := localfs.MD5File(abs)
+			if err != nil {
+				return 0, reconcile.Upload, err
+			}
+			if f.MD5 == sum {
+				_, err := s.uploaded(rel, abs, before, sum, *f)
+				return 0, reconcile.Upload, err
+			}
+			f.Rel = rel
+			n, err := s.conflict(rel, *f, track)
+			return n, reconcile.Conflict, err
+		}
+	}
+	n, err := s.upload(rel, track)
+	return n, reconcile.Upload, err
+}
+
 // update replaces the content of the Drive file id with the local file at
 // rel, keeping its ID and version history. If Drive's copy changed since the
 // last sync, nothing is overwritten: an edit there becomes a conflict that
 // keeps both, and a delete there loses to the edit here, which is uploaded
 // as a new file. It returns what it ended up doing.
 func (s *run) update(rel, id string, track func(int64)) (int64, reconcile.Op, error) {
-	base, _, err := s.db.Get(s.ctx, s.opt.Root, rel)
+	base, _, err := s.db.Get(s.dbCtx, s.opt.Root, rel)
 	if err != nil {
 		return 0, reconcile.Upload, err
 	}
@@ -595,7 +661,7 @@ func (s *run) trashLocal(rel string) error {
 	fi, err := os.Lstat(abs)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return s.db.Delete(s.ctx, s.opt.Root, rel) // already gone
+		return s.db.Delete(s.dbCtx, s.opt.Root, rel) // already gone
 	case err != nil:
 		return err
 	case !s.unchanged(rel, fi):
@@ -604,7 +670,7 @@ func (s *run) trashLocal(rel string) error {
 	if err := s.opt.Trash(abs); err != nil {
 		return err
 	}
-	return s.db.Delete(s.ctx, s.opt.Root, rel)
+	return s.db.Delete(s.dbCtx, s.opt.Root, rel)
 }
 
 // trashRemote moves the Drive file id to Drive's trash.
@@ -612,7 +678,7 @@ func (s *run) trashRemote(rel, id string) error {
 	if err := s.r.Trash(s.ctx, id); err != nil {
 		return err
 	}
-	return s.db.Delete(s.ctx, s.opt.Root, rel)
+	return s.db.Delete(s.dbCtx, s.opt.Root, rel)
 }
 
 // removeFolders removes the folders in dirs that are empty now that their
@@ -658,7 +724,7 @@ func (s *run) removeFolders(dirs []reconcile.Action) {
 				continue
 			}
 		}
-		if err := s.db.Delete(s.ctx, s.opt.Root, a.Rel); err != nil {
+		if err := s.db.Delete(s.dbCtx, s.opt.Root, a.Rel); err != nil {
 			fail(a.Rel, err)
 			continue
 		}
@@ -795,6 +861,18 @@ func (s *run) conflictName(rel string) string {
 		}
 		name = fmt.Sprintf("%s %d%s", base, i, ext)
 	}
+}
+
+var conflictCopy = regexp.MustCompile(`^(.*) \(conflict [^()]+ \d{4}-\d{2}-\d{2} \d{4}\)(?: \d+)?(\.[^./]*)?$`)
+
+// ConflictOriginal returns the path of the file that rel is a conflict copy
+// of, going by its name (see conflictName), and whether it is one.
+func ConflictOriginal(rel string) (string, bool) {
+	m := conflictCopy.FindStringSubmatch(rel)
+	if m == nil {
+		return "", false
+	}
+	return m[1] + m[2], true
 }
 
 // abs returns the local path of the true path rel. A new name must have been

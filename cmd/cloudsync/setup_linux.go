@@ -32,11 +32,13 @@ func writeProgram(p placement, self string) error { return copyFile(self, p.exe,
 // systemdUser runs `cloudsync run` as a systemd user service tied to the
 // graphical session: it starts once the desktop is up (so the keyring and
 // notifications are there) and stops at logout or shutdown, when systemd
-// sends SIGTERM and waits for the last uploads.
+// sends SIGTERM and waits for the last uploads. The tray icon is a second
+// service, so the sync doesn't depend on it.
 type systemdUser struct {
-	p    placement
-	unit string // e.g. "cloudsync.service"
-	path string // the unit file
+	p        placement
+	unit     string // the sync, e.g. "cloudsync.service"
+	trayUnit string // the tray icon, e.g. "cloudsync-tray.service"
+	dir      string // where the unit files are
 }
 
 func newService(p placement) (service, error) {
@@ -44,23 +46,42 @@ func newService(p placement) (service, error) {
 	if err != nil {
 		return nil, err
 	}
-	unit := p.name + ".service"
-	return &systemdUser{p: p, unit: unit, path: filepath.Join(dir, "systemd", "user", unit)}, nil
+	return &systemdUser{p: p, unit: p.name + ".service", trayUnit: p.name + "-tray.service",
+		dir: filepath.Join(dir, "systemd", "user")}, nil
 }
 
-// unitFile is the service definition. TimeoutStopSec stays inside Fedora's
+// unitFile is the sync's service definition. TimeoutStopSec stays inside Fedora's
 // 1 min for the whole user session; the flush gives up after 40 s.
 func unitFile(p placement) string {
+	return unitText(p, "CloudSync: keeps folders in sync with Google Drive", "run", fmt.Sprintf(`Restart=on-failure
+RestartSec=30
+# Stopped for something only you can fix (sign-in, Drive folder): don't loop.
+RestartPreventExitStatus=%d
+TimeoutStopSec=45
+`, exitNeedsOwner))
+}
+
+// trayUnitFile is the tray icon's service definition. Exit in its menu ends
+// it for good until the next login or `cloudsync start`.
+func trayUnitFile(p placement) string {
+	return unitText(p, "CloudSync tray icon", "tray", `Restart=on-failure
+RestartSec=30
+# Leave programs opened from the menu running.
+KillMode=process
+`)
+}
+
+func unitText(p placement, description, command, options string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `[Unit]
-Description=CloudSync: keeps folders in sync with Google Drive
+Description=%s
 Documentation=https://github.com/USER1043/cloudsync
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=%s run
-`, systemdQuote(p.exe))
+ExecStart=%s %s
+`, description, systemdQuote(p.exe), command)
 	keys := make([]string, 0, len(p.env))
 	for k := range p.env {
 		keys = append(keys, k)
@@ -69,15 +90,11 @@ ExecStart=%s run
 	for _, k := range keys {
 		fmt.Fprintf(&b, "Environment=%s\n", systemdQuote(k+"="+p.env[k]))
 	}
-	fmt.Fprintf(&b, `Restart=on-failure
-RestartSec=30
-# Stopped for something only you can fix (sign-in, Drive folder): don't loop.
-RestartPreventExitStatus=%d
-TimeoutStopSec=45
-
+	b.WriteString(options)
+	b.WriteString(`
 [Install]
 WantedBy=graphical-session.target
-`, exitNeedsOwner)
+`)
 	return b.String()
 }
 
@@ -101,59 +118,112 @@ func (s *systemdUser) systemctl(args ...string) error {
 	return nil
 }
 
-func (s *systemdUser) registered() bool {
-	_, err := os.Stat(s.path)
+// installed reports whether the sync's unit file is there, whether or not it
+// starts at login.
+func (s *systemdUser) installed() bool {
+	_, err := os.Stat(filepath.Join(s.dir, s.unit))
 	return err == nil
 }
 
-func (s *systemdUser) register() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(s.path, []byte(unitFile(s.p)), 0o644); err != nil {
-		return err
-	}
-	if err := s.systemctl("daemon-reload"); err != nil {
-		return err
-	}
-	return s.systemctl("enable", s.unit)
+// registered looks for the link `systemctl enable` makes, since the tray
+// asks every second.
+func (s *systemdUser) registered() bool {
+	_, err := os.Lstat(filepath.Join(s.dir, "graphical-session.target.wants", s.unit))
+	return err == nil
 }
 
-func (s *systemdUser) unregister() error {
-	if err := s.systemctl("disable", s.unit); err != nil {
+// writeUnits writes the unit files that are missing or out of date.
+func (s *systemdUser) writeUnits() error {
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return err
 	}
-	if err := os.Remove(s.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	changed := false
+	for name, text := range map[string]string{s.unit: unitFile(s.p), s.trayUnit: trayUnitFile(s.p)} {
+		path := filepath.Join(s.dir, name)
+		if old, err := os.ReadFile(path); err == nil && string(old) == text {
+			continue
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			return err
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
 	}
 	return s.systemctl("daemon-reload")
 }
 
-func (s *systemdUser) launch() error {
-	// A unit that stopped because it needed the owner is "failed"; clear
-	// that so it starts like new.
-	_ = s.systemctl("reset-failed", s.unit)
-	return s.systemctl("start", s.unit)
+func (s *systemdUser) register() error {
+	if err := s.writeUnits(); err != nil {
+		return err
+	}
+	return s.setLogin(true)
 }
 
-// halt stops the service; systemctl waits until it has exited, flush and
-// all.
+func (s *systemdUser) unregister() error {
+	if err := s.setLogin(false); err != nil {
+		return err
+	}
+	for _, name := range []string{s.unit, s.trayUnit} {
+		if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return s.systemctl("daemon-reload")
+}
+
+// launch starts the sync and the tray icon; either is left alone if it
+// already runs. The sync works without the icon, so a failure there is no
+// reason to report that CloudSync didn't start.
+func (s *systemdUser) launch() error {
+	if err := s.writeUnits(); err != nil {
+		return err
+	}
+	_ = s.systemctl("reset-failed", s.trayUnit)
+	_ = s.systemctl("start", s.trayUnit)
+	return s.launchRun()
+}
+
+// halt stops the tray and the sync; systemctl waits until they have exited,
+// flush and all.
 func (s *systemdUser) halt() error {
-	if !s.registered() {
+	if !s.installed() {
 		return nil
 	}
-	return s.systemctl("stop", s.unit)
+	if _, err := os.Stat(filepath.Join(s.dir, s.trayUnit)); err == nil {
+		if err := s.systemctl("stop", s.trayUnit); err != nil {
+			return err
+		}
+	}
+	return s.haltRun()
 }
 
 func (s *systemdUser) logHint() string { return "journalctl --user -u " + s.unit }
 
-// refresh has nothing to do: the unit file is written by register.
-func (s *systemdUser) refresh() error { return nil }
+// refresh adds the tray to a setup from before it existed, and brings the
+// unit files up to date.
+func (s *systemdUser) refresh() error {
+	if !s.installed() {
+		return nil
+	}
+	if err := s.writeUnits(); err != nil {
+		return err
+	}
+	if s.registered() {
+		return s.setLogin(true)
+	}
+	return nil
+}
 
-// There is no tray on Linux: run shows the notifications itself.
+// trayOwnsNotices is false: run shows the notifications itself, so they
+// also work on a desktop without tray icons.
 const trayOwnsNotices = false
 
-func watchControl(context.Context, placement, func(ctlOp)) {}
+const (
+	hasTray  = true
+	trayHint = "in the system tray, next to the clock"
+)
 
 // watchStopRequests isn't needed on Linux: systemd stops `run` with
 // SIGTERM.
