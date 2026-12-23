@@ -476,7 +476,7 @@ func (s *run) do(a reconcile.Action) {
 		if a.DriveID != "" {
 			n, did, err = s.update(a.Rel, a.DriveID, track)
 		} else {
-			n, did, err = s.uploadNew(a.Rel, track)
+			n, did, err = s.uploadNew(a.Rel, s.opt.LookFirst, track)
 		}
 	case reconcile.Download:
 		n, err = s.download(a.Rel, s.remote[a.Rel], track)
@@ -568,11 +568,11 @@ func (s *run) upload(rel string, track func(int64)) (int64, error) {
 	return s.uploaded(rel, abs, before, sum, f)
 }
 
-// uploadNew is upload for a planned new file. With Options.LookFirst it uses
-// a copy that is already in Drive, or keeps both if that one differs. It
+// uploadNew is upload for a new file. With look it first checks for a file of
+// that name in Drive, and uses a copy that is already in Drive, or keeps both if that one differs. It
 // returns what it ended up doing.
-func (s *run) uploadNew(rel string, track func(int64)) (int64, reconcile.Op, error) {
-	if s.opt.LookFirst {
+func (s *run) uploadNew(rel string, look bool, track func(int64)) (int64, reconcile.Op, error) {
+	if look {
 		parent, name := splitRel(rel)
 		f, err := s.r.FindFile(s.ctx, s.folders[parent], name)
 		if err != nil {
@@ -605,7 +605,7 @@ func (s *run) uploadNew(rel string, track func(int64)) (int64, reconcile.Op, err
 // rel, keeping its ID and version history. If Drive's copy changed since the
 // last sync, nothing is overwritten: an edit there becomes a conflict that
 // keeps both, and a delete there loses to the edit here, which is uploaded
-// as a new file. It returns what it ended up doing.
+// as a new file, unless another file has taken its name there. It returns what it ended up doing.
 func (s *run) update(rel, id string, track func(int64)) (int64, reconcile.Op, error) {
 	base, _, err := s.db.Get(s.dbCtx, s.opt.Root, rel)
 	if err != nil {
@@ -623,8 +623,7 @@ func (s *run) update(rel, id string, track func(int64)) (int64, reconcile.Op, er
 	f, err := s.r.Update(s.ctx, id, abs, before.ModTime(), sum, base.MD5, track)
 	switch {
 	case errors.Is(err, gdrive.ErrChanged) && f.Trashed:
-		n, err := s.upload(rel, track)
-		return n, reconcile.Upload, err
+		return s.uploadNew(rel, true, track)
 	case errors.Is(err, gdrive.ErrChanged):
 		f.Rel = rel
 		n, err := s.conflict(rel, f, track)

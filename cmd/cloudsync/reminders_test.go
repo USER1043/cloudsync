@@ -14,6 +14,7 @@ import (
 	"github.com/USER1043/cloudsync/internal/gdrive"
 	"github.com/USER1043/cloudsync/internal/localfs"
 	"github.com/USER1043/cloudsync/internal/reconcile"
+	"github.com/USER1043/cloudsync/internal/state"
 )
 
 func (f *liveFixture) open(blocked ...blockedItem) openIssues {
@@ -146,12 +147,12 @@ func TestStuckDownloadKeepsWarning(t *testing.T) {
 	if !pass() || !pass() {
 		t.Error("the warning went away although the file is still blocked")
 	}
-	dm.recheckStuck(f.ctx, "R", answer(gdrive.File{}, errors.New("offline")))
-	dm.recheckStuck(f.ctx, "R", answer(gdrive.File{ID: "id1"}, nil))
+	dm.recheckStuck(f.ctx, f.db, "R", f.local, answer(gdrive.File{}, errors.New("offline")))
+	dm.recheckStuck(f.ctx, f.db, "R", f.local, answer(gdrive.File{ID: "id1"}, nil))
 	if !pass() {
 		t.Error("the warning went away without the file being gone")
 	}
-	dm.recheckStuck(f.ctx, "R", answer(gdrive.File{Trashed: true}, nil))
+	dm.recheckStuck(f.ctx, f.db, "R", f.local, answer(gdrive.File{Trashed: true}, nil))
 	if dm.afterSync(f.ctx, "R", &engine.Result{}, f.db); pass() {
 		t.Error("the warning stays after the file was deleted in Drive")
 	}
@@ -167,5 +168,33 @@ func TestReminderCountsDown(t *testing.T) {
 	dm.remind("R", openIssues{conflicts: []string{"b"}}, false)
 	if w, _ := dm.st.find("conflict:R"); !strings.HasPrefix(w.Body, "b. ") {
 		t.Errorf("after one was dealt with: %q", w.Body)
+	}
+}
+
+// The owner downloads a blocked file from Drive's website into its place.
+func TestStuckFilePutInPlace(t *testing.T) {
+	f := newLiveFixture(t)
+	const sum = "5d41402abc4b2a76b9719d911017c592" // of "hello"
+	stat := func(context.Context, string) (gdrive.File, error) {
+		return gdrive.File{ID: "id1", Size: 5, MD5: sum}, nil
+	}
+	dm := &daemon{stuck: map[string][]stuckFile{"R": {{filter.Issue{Rel: "bad.pdf"}, "id1"}}}}
+	check := func() []string { return dm.recheckStuck(f.ctx, f.db, "R", f.local, stat) }
+	if got := check(); len(got) != 0 {
+		t.Errorf("not there yet: placed %q", got)
+	}
+	f.write("bad.pdf", "other", f.old)
+	if got := check(); len(got) != 0 {
+		t.Errorf("a different file: placed %q", got)
+	}
+	f.write("bad.pdf", "hello", f.old)
+	if got := check(); !slices.Equal(got, []string{"bad.pdf"}) || len(dm.stuck["R"]) != 1 {
+		t.Errorf("placed %q, stuck %v", got, dm.stuck["R"])
+	}
+	if err := f.db.Put(f.ctx, state.Item{Root: "R", Rel: "bad.pdf", DriveID: "id1", MD5: sum, Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if check(); len(dm.stuck["R"]) != 0 {
+		t.Error("still stuck after it was recorded")
 	}
 }

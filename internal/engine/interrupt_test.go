@@ -79,3 +79,33 @@ func TestLookFirst(t *testing.T) {
 		t.Errorf("the next run plans %+v", p.Actions)
 	}
 }
+
+// The file was deleted in Drive and put there again, so its ID is new, and
+// was then edited here (or fetched by hand) before a full sync saw that.
+func TestUpdateOfReplacedFile(t *testing.T) {
+	for _, c := range []struct {
+		name, drive, here string
+		conflicts, files  int
+	}{
+		{"same content", "new", "new", 0, 1},
+		{"different content", "new", "mine", 1, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := synced(t, map[string]string{"a.txt": "old"})
+			it, _, _ := fx.db.Get(context.Background(), "MyFiles", "a.txt")
+			fx.drive.nodes[it.DriveID].trashed = true
+			fx.drive.put(t, fx.rootID, "a.txt", c.drive, time.Now())
+			fx.write("a.txt", c.here)
+			res, err := fx.live(context.Background(), false)
+			if err != nil || len(res.Failed) != 0 || res.Conflicts != c.conflicts {
+				t.Fatalf("result %+v, %v", res, err)
+			}
+			if n := len(fx.drive.tree(fx.rootID).Files); n != c.files {
+				t.Errorf("Drive has %d files, want %d", n, c.files)
+			}
+			if _, p := fx.resync(nil); len(p.Actions) != 0 {
+				t.Errorf("the next run plans %+v", p.Actions)
+			}
+		})
+	}
+}

@@ -864,7 +864,13 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 		return false, false, err
 	}
 	dm.watch(s, l.in)
-	dm.recheckStuck(ctx, s.root.Name, dm.d.Stat)
+	for _, rel := range dm.recheckStuck(ctx, db, s.root.Name, s.local, dm.d.Stat) {
+		// The next pass finds the same file in Drive and records it.
+		if s.unsynced[rel] {
+			delete(s.unsynced, rel)
+			s.lookFirst, soon = true, true
+		}
+	}
 	// Reminders go as soon as their issue is dealt with. They are shown at
 	// start only, or here if the desktop wasn't ready to show them then.
 	open, err := findOpen(ctx, db, s.root.Name, l.in.scan, s.blocked)
@@ -907,6 +913,7 @@ func (dm *daemon) passRoot(ctx context.Context, s *session, settleFor time.Durat
 		return false, false, err
 	}
 	dm.report(s.root.Name, res, start)
+	dm.recheckStuck(ctx, db, s.root.Name, s.local, dm.d.Stat) // this may have settled some
 	dm.afterSync(ctx, s.root.Name, res, db)
 	if len(l.hold) > 0 {
 		files := 0

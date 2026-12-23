@@ -66,6 +66,7 @@ In this order. Discuss the design with the owner before coding.
 | 22 | Clicking a notification does nothing | fixed on Linux; open on Windows |
 | 23 | The icon was green while files waited for the owner | fixed; Windows shares the code |
 | 24 | The CloudSync window and choosing a version from a notification are Linux only | open |
+| 25 | An edit here to a file that was replaced in Drive uploaded a second file of the same name | fixed; tested with the fake Drive |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -504,3 +505,14 @@ In this order. Discuss the design with the owner before coding.
   `run` (Linux uses the session bus, `Decide`); map paths through `winname` in
   `decide.go`. Balloons can't have buttons, so a new conflict should open the
   window or say to click the icon. Goes together with #22.
+
+## 25. An edit to a file replaced in Drive made a duplicate
+
+- **Found:** 2026-12-23, by the owner: they fetched a file Google blocks (#21)
+  from Drive's website and put it in place, and Drive then had it twice.
+- **Cause:** the file had been deleted and added again in Drive, so the state
+  DB still had the old ID. The live pass found that one in the trash and
+  uploaded the file as new without looking for another of its name.
+- **Fix:** it looks first (`uploadNew`): the same content is just recorded,
+  different content becomes a conflict. A blocked file put in place by hand
+  is now recognised without a restart, and its warning goes (`recheckStuck`).

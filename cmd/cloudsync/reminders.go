@@ -227,18 +227,37 @@ func stuckFrom(run *reconcile.Plan, failed []filter.Issue) []stuckFile {
 	return out
 }
 
-// recheckStuck forgets root's stuck files that are gone from Drive, which
-// settles them. Without an answer they stay.
-func (dm *daemon) recheckStuck(ctx context.Context, root string, stat func(context.Context, string) (gdrive.File, error)) {
+// recheckStuck forgets root's stuck files that are settled: gone from Drive,
+// or recorded as in sync. The owner can settle one by downloading it from
+// Drive's website into place; such files, not yet recorded, are returned as
+// placed. Without an answer from Drive they all stay.
+func (dm *daemon) recheckStuck(ctx context.Context, db *state.DB, root, local string,
+	stat func(context.Context, string) (gdrive.File, error)) (placed []string) {
 	if len(dm.stuck[root]) == 0 {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	dm.stuck[root] = slices.DeleteFunc(dm.stuck[root], func(s stuckFile) bool {
 		f, err := stat(ctx, s.driveID)
-		return err == nil && f.Trashed
+		if err != nil {
+			return false
+		}
+		if f.Trashed {
+			return true
+		}
+		if it, ok, err := db.Get(ctx, root, s.Rel); err == nil && ok && it.DriveID == s.driveID && it.MD5 == f.MD5 {
+			return true
+		}
+		path := filepath.Join(local, filepath.FromSlash(s.Rel))
+		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Size() == f.Size {
+			if sum, err := localfs.MD5File(path); err == nil && sum == f.MD5 {
+				placed = append(placed, s.Rel)
+			}
+		}
+		return false
 	})
+	return placed
 }
 
 // remindLocal shows root's open issues from what this computer knows
