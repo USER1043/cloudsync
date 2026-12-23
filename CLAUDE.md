@@ -37,8 +37,8 @@ Replace this section when it changes; don't add to it.
 - **Windows:** in sync with Drive, in Fedora's layout. Not yet running in
   the background. The background side is a tray icon process (`cloudsync
   tray`) that manages the sync; built and smoke-tested, not yet checked by eye.
-- Rename detection, start-up reminders and the Linux tray icon are built and
-  passed live tests on Fedora, but are not yet installed on either system.
+- Rename detection, start-up reminders, the Linux tray icon and instant pause
+  are installed on Fedora, not yet on Windows.
 - What comes next is listed in `ISSUES.md` under "Next steps".
 
 ## Build and test

@@ -60,6 +60,9 @@ In this order. Discuss the design with the owner before coding.
 | 12 | A folder kept because it holds unsynced files is listed for removal in every plan | open |
 | 17 | Conflicts were notified once, and items that can't sync never | fixed; verified live on Fedora |
 | 18 | Stopping mid-upload could leave a duplicate file in Drive | fixed; tested with the fake Drive |
+| 19 | Start-up took 2 to 3 minutes | fixed; measured on Fedora |
+| 20 | The last upload at a stop or shutdown failed when the sign-in needed renewing | fixed; unit-tested, not yet seen live |
+| 21 | Google won't let a file it flags as malware or spam be downloaded | open; the owner decides about the file |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -425,3 +428,34 @@ In this order. Discuss the design with the owner before coding.
   Drive (`Options.LookFirst`).
 - **Known limit:** if the lost upload's file is edited before the next pass,
   the two versions become a conflict and both are kept.
+
+## 19. Start-up took 2 to 3 minutes
+
+- **Found:** 2026-12-23, timing `cloudsync plan` on the real folder (about
+  1,700 files in 340 folders): 140 s, nearly all of it waiting for Drive.
+- **Cause:** `ListTree` asked Drive about one folder at a time.
+- **Fix:** it asks about up to 16 folders at once (`listParallel`): 13 to
+  16 s, with the same plan. It returns the whole tree or an error, never part
+  of one, since a missing file would look deleted.
+- **Not done:** the change feed would make this shorter still, but needs a
+  stored copy of Drive's tree that can go wrong.
+
+## 20. The last upload at a stop failed when the sign-in needed renewing
+
+- **Found:** 2026-12-23, in Fedora's log: 14 of 26 stops said "Not uploading:
+  can't reach Google Drive (refreshing Google sign-in ... terminated signal
+  received)".
+- **Cause:** Google's access token lasts an hour, and renewing it used the
+  context that the stop signal had just cancelled. Changes made shortly before
+  the stop stayed on the computer until its next start.
+- **Fix:** renewing ignores that cancellation and has a 20 s limit of its own
+  (`auth.Client`).
+
+## 21. Google won't let a flagged file be downloaded
+
+- **Found:** 2026-12-23. A PDF in Drive fails with 403
+  `cannotDownloadAbusiveFile`. Everything else syncs; the file is tried again
+  at every start and stays missing on the computer.
+- **Next:** the owner looks at the file in Drive and removes or replaces it.
+  Drive's API can download such a file when told the risk is accepted
+  (`acknowledgeAbuse`); CloudSync doesn't do that on its own.

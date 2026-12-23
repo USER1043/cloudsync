@@ -30,6 +30,8 @@ const DriveScope = "https://www.googleapis.com/auth/drive"
 
 const clientFile = "client_secret.json"
 
+const refreshTimeout = 20 * time.Second
+
 var (
 	// ErrNotLoggedIn means no token is stored yet.
 	ErrNotLoggedIn = errors.New("not signed in; run `cloudsync login`")
@@ -190,12 +192,20 @@ func Login(ctx context.Context, cfg *oauth2.Config, open func(url string) error,
 
 // Client returns an HTTP client that authorizes requests with the stored
 // token, refreshing it when it expires and saving refreshed tokens back.
+// Refreshing goes on working after ctx is cancelled: CloudSync uploads the
+// last changes once it has been told to stop, which may need a new token.
 func Client(ctx context.Context, cfg *oauth2.Config, store TokenStore) (*http.Client, error) {
 	tok, err := store.Load()
 	if err != nil {
 		return nil, err
 	}
-	src := &savingSource{base: cfg.TokenSource(ctx, tok), store: store, last: tok.AccessToken}
+	// Without a cancellation, a time limit is what ends a refresh that hangs.
+	hc := &http.Client{Timeout: refreshTimeout}
+	if c, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok {
+		hc.Transport = c.Transport
+	}
+	refresh := context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient, hc)
+	src := &savingSource{base: cfg.TokenSource(refresh, tok), store: store, last: tok.AccessToken}
 	return oauth2.NewClient(ctx, src), nil
 }
 

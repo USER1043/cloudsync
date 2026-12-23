@@ -11,6 +11,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/api/drive/v3"
@@ -441,46 +442,102 @@ type Tree struct {
 	Issues  []filter.Issue // names that cannot be synced, and exact duplicates
 }
 
-// ListTree lists every non-trashed item under folderID.
-func (c *Client) ListTree(ctx context.Context, folderID string) (*Tree, error) {
-	type dir struct{ id, rel string }
-	t := &Tree{}
-	queue := []dir{{id: folderID}}
-	for len(queue) > 0 {
-		d := queue[0]
-		queue = queue[1:]
-		children, err := c.listChildren(ctx, d.id)
-		if err != nil {
-			return nil, fmt.Errorf("listing Drive folder %q: %w", "/"+d.rel, err)
-		}
-		seen := make(map[string]bool)
-		for _, f := range children {
-			rel := joinRel(d.rel, f.Name)
-			if reason := filter.CheckName(f.Name); reason != "" {
-				t.Issues = append(t.Issues, filter.Issue{Rel: rel, Reason: reason})
-				continue
-			}
-			// Drive allows two items with the same name in one folder; no file
-			// system does. Names that differ only by case are fine.
-			if seen[f.Name] {
-				t.Issues = append(t.Issues, filter.Issue{Rel: rel, Reason: "another item in this Drive folder has exactly the same name"})
-				continue
-			}
-			seen[f.Name] = true
+// listParallel is how many folders ListTree asks Drive about at once. Drive
+// takes a few tenths of a second to answer for each.
+const listParallel = 16
 
-			file := toFile(f, rel)
-			switch {
-			case f.MimeType == folderMime:
-				t.Folders = append(t.Folders, file)
-				queue = append(queue, dir{id: f.Id, rel: rel})
-			case strings.HasPrefix(f.MimeType, googleAppsPrefix):
-				t.Native = append(t.Native, file)
-			default:
-				t.Files = append(t.Files, file)
-			}
+// listed is one Drive folder's contents, sorted out by kind.
+type listed struct {
+	Tree           // this folder's own items
+	subs []*listed // the folders in Tree.Folders, in the same order
+}
+
+// ListTree lists every non-trashed item under folderID. It asks about each
+// folder on its own, many at a time. Naming several folders in one query
+// would take fewer requests, but Drive has been known to leave results out
+// of such answers, and a file missing here looks deleted.
+//
+// It returns the whole tree or an error, never part of one.
+func (c *Client) ListTree(ctx context.Context, folderID string) (*Tree, error) {
+	outer := ctx
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	sem := make(chan struct{}, listParallel)
+	var wg sync.WaitGroup
+	var walk func(id, rel string, into *listed)
+	walk = func(id, rel string, into *listed) {
+		defer wg.Done()
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		children, err := c.listChildren(ctx, id)
+		<-sem
+		if err != nil {
+			cancel(fmt.Errorf("listing Drive folder %q: %w", "/"+rel, err)) // the first one counts
+			return
+		}
+		into.sortOut(children, rel)
+		for _, f := range into.Folders {
+			sub := &listed{}
+			into.subs = append(into.subs, sub)
+			wg.Add(1)
+			go walk(f.ID, f.Rel, sub)
 		}
 	}
+	root := &listed{}
+	wg.Add(1)
+	go walk(folderID, "", root)
+	wg.Wait()
+	if outer.Err() != nil {
+		return nil, outer.Err()
+	}
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+
+	// Put together level by level, so the order doesn't depend on which
+	// answer came first.
+	t := &Tree{}
+	for queue := []*listed{root}; len(queue) > 0; queue = queue[1:] {
+		l := queue[0]
+		t.Files = append(t.Files, l.Files...)
+		t.Folders = append(t.Folders, l.Folders...)
+		t.Native = append(t.Native, l.Native...)
+		t.Issues = append(t.Issues, l.Issues...)
+		queue = append(queue, l.subs...)
+	}
 	return t, nil
+}
+
+// sortOut adds the children of the folder at dir to t by kind.
+func (t *Tree) sortOut(children []*drive.File, dir string) {
+	seen := make(map[string]bool)
+	for _, f := range children {
+		rel := joinRel(dir, f.Name)
+		if reason := filter.CheckName(f.Name); reason != "" {
+			t.Issues = append(t.Issues, filter.Issue{Rel: rel, Reason: reason})
+			continue
+		}
+		// Drive allows two items with the same name in one folder; no file
+		// system does. Names that differ only by case are fine.
+		if seen[f.Name] {
+			t.Issues = append(t.Issues, filter.Issue{Rel: rel, Reason: "another item in this Drive folder has exactly the same name"})
+			continue
+		}
+		seen[f.Name] = true
+
+		file := toFile(f, rel)
+		switch {
+		case f.MimeType == folderMime:
+			t.Folders = append(t.Folders, file)
+		case strings.HasPrefix(f.MimeType, googleAppsPrefix):
+			t.Native = append(t.Native, file)
+		default:
+			t.Files = append(t.Files, file)
+		}
+	}
 }
 
 // Filter returns the tree without what m skips: ignored files and folders,

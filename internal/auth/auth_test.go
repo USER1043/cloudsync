@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/oauth2"
 )
@@ -167,4 +168,33 @@ func TestLogoutRevokesAndDeletes(t *testing.T) {
 	if err := Logout(context.Background(), &memStore{}); err != nil {
 		t.Errorf("logout when signed out: %v", err)
 	}
+}
+
+func TestClientRefreshesAfterCancel(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("grant_type") != "refresh_token" || r.FormValue("refresh_token") != "rt" {
+			t.Errorf("unexpected token request %v", r.Form)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"access_token":"at","token_type":"Bearer","expires_in":3600}`)
+	}))
+	defer ts.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer at" {
+			t.Errorf("Authorization = %q", got)
+		}
+	}))
+	defer api.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	store := &memStore{saved: []*oauth2.Token{{AccessToken: "old", RefreshToken: "rt", Expiry: time.Now().Add(-time.Hour)}}}
+	hc, err := Client(ctx, testConfig(ts.URL), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel() // told to stop; the last changes still have to go up
+	resp, err := hc.Get(api.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
 }
