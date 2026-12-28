@@ -73,6 +73,7 @@ In this order. Discuss the design with the owner before coding.
 | 27 | Tray menu items were not greyed out when they could do nothing | fixed; not yet seen on Windows |
 | 28 | `status` says a file is waiting to upload, but the running sync leaves it for the next full sync | fixed for failed downloads; otherwise open |
 | 29 | Hovering over the Windows tray icon showed nothing | fixed; confirmed by the owner |
+| 30 | A first sync keeps two copies of a file that has a different name or folder on each computer | open; existing duplicates cleaned up by hand |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -588,3 +589,31 @@ In this order. Discuss the design with the owner before coding.
 - **Cause:** the tooltip ("CloudSync: in sync") was set, but Windows hides it
   for an icon that uses notify version 4 unless `NIF_SHOWTIP` is given too.
 - **Fix:** every change to the icon now passes that flag.
+
+## 30. A first sync keeps two copies of a file that has a different name or folder on each computer
+
+- **Found:** 2026-12-28, by the owner, who suspected duplicates in the
+  synced folder.
+- **Symptom:** the same file was there twice under different names or in
+  different folders (`Report.pdf` and `ReportV2.pdf`), and some folders
+  were split in two under similar names (`Maths & Stats` and `Maths&Stats`),
+  each holding part of the files. Drive's upload times showed one copy from
+  each computer's first sync.
+- **Cause:** `plan.FirstSync` matches exact paths only and never deletes, so
+  a file at another path counts as a different file and both are kept.
+  Rename detection (#6) doesn't help: it needs the state DB, which is empty
+  at a first sync. Later syncs see two ordinary files and leave them, and
+  `trashDuplicates` (#25) only handles copies with the same name in the same
+  folder.
+- **Impact:** nothing is lost, but any computer added with a different
+  layout does this again.
+- **Cleaned up** (2026-12-28): a one-off script on Fedora trashed the copies
+  that were byte-for-byte identical and merged the split folders into
+  Fedora's names. The running sync carried this to Drive as moves.
+- **Possible fix:** have the first `plan` and `sync` list files that exist
+  only here and only in Drive but have the same size and MD5, as "same
+  content under another path", before anything is copied. Report only:
+  a first sync must still never delete, and copies can be deliberate. Skip
+  empty files, and hash only files whose size matches one in Drive. Folders
+  that differ only in spaces or punctuation could be listed too. Decide with
+  the owner.
