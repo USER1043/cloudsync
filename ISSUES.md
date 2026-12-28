@@ -32,13 +32,13 @@ In this order. Discuss the design with the owner before coding.
    `setup.go` and `setup_linux.go`; and, after the first release, the
    Linux tarball with `installer/install.sh`, both a fresh install and
    one over a running CloudSync (it should run `update`).
-5. **Install the fix for kept folders (#31)** on Fedora (done on Windows
-   2026-12-29), then decide about folders kept in Drive (#12).
-6. **Install the build with rename detection (#6), start-up reminders (#17),
-   the CloudSync window (#24) and the Linux tray icon** on both systems (done
-   on Windows 2026-12-23). All three passed live tests
-   on Fedora against `CloudSync-Test`; the tray code Windows shares
-   (`tray.go`) was only compiled there, so try its whole menu.
+5. **Decide about folders kept in Drive** (#12). The fix for kept folders
+   (#31) is installed on both systems since 2026-12-29.
+6. **Try the whole tray menu on Windows** (see 2). The Linux tray icon passed
+   live tests on Fedora against `CloudSync-Test`, but the code Windows shares
+   with it (`tray.go`) was only compiled for Windows then. The build with it,
+   rename detection (#6), start-up reminders (#17) and the CloudSync window
+   (#24) is installed on both systems.
 7. **`client_secret.json` permissions** (#4).
 8. **Adaptive big-delete guard:** tune the threshold from the delete log
    once there is data. It must never loosen the guard silently.
@@ -60,7 +60,7 @@ In this order. Discuss the design with the owner before coding.
 | 9 | On Windows, commands run by the Claude desktop app use a different state folder | worked around |
 | 10 | The Windows watcher could miss a change made right after it started | fixed |
 | 11 | Two tests fail on Windows because they create names Windows can't store | fixed |
-| 12 | A folder kept because it holds unsynced files is listed for removal in every plan | fixed for folders kept here (installed on Windows, not yet on Fedora); open for folders kept in Drive |
+| 12 | A folder kept because it holds unsynced files is listed for removal in every plan | fixed for folders kept here (installed on both systems); open for folders kept in Drive |
 | 17 | Conflicts were notified once, and items that can't sync never | fixed; verified live on Fedora |
 | 18 | Stopping mid-upload could leave a duplicate file in Drive | fixed; tested with the fake Drive |
 | 19 | Start-up took 2 to 3 minutes | fixed; measured on Fedora |
@@ -75,7 +75,7 @@ In this order. Discuss the design with the owner before coding.
 | 28 | `status` says a file is waiting to upload, but the running sync leaves it for the next full sync | fixed for failed downloads; otherwise open |
 | 29 | Hovering over the Windows tray icon showed nothing | fixed; confirmed by the owner |
 | 30 | A first sync keeps two copies of a file that has a different name or folder on each computer | fixed: reported before the first sync; tested with made-up files, not yet on a real first sync |
-| 31 | A kept folder's old record can point at a folder that was moved in Drive | fixed; verified live and installed on Windows; not yet on Fedora |
+| 31 | A kept folder's old record can point at a folder that was moved in Drive | fixed; verified live on Windows; installed on both systems |
 
 ## 1. Names that Windows can't store are skipped
 
