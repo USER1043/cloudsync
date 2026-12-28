@@ -30,7 +30,10 @@ func base(rel, id, content string, mtime time.Time) state.Item {
 	return state.Item{Rel: rel, DriveID: id, Size: int64(len(content)), MD5: content, LocalMTime: mtime.UnixNano()}
 }
 
-func bdir(rel string) state.Item { return state.Item{Rel: rel, IsDir: true} }
+func bdir(rel string) state.Item { return state.Item{Rel: rel, DriveID: "id-" + rel, IsDir: true} }
+
+// kept is a folder deleted in Drive but kept here for its unsynced files.
+func kept(rel string) state.Item { return state.Item{Rel: rel, IsDir: true} }
 
 func rdir(rel, id string) gdrive.File { return gdrive.File{Rel: rel, ID: id} }
 
@@ -202,6 +205,16 @@ func TestReconcileFolders(t *testing.T) {
 			want: "d=create folder here\nd/a=download(a)\n"},
 		{name: "folder deleted on both sides",
 			base: []state.Item{bdir("d")}, want: "d=forget\n"},
+		{name: "folder kept only here",
+			localDirs: []string{"d"}, base: []state.Item{kept("d")}, want: ""},
+		{name: "folder kept only here, then deleted",
+			base: []state.Item{kept("d")}, want: "d=forget\n"},
+		{name: "folder kept only here, made in Drive again",
+			localDirs: []string{"d"}, remoteDirs: []gdrive.File{rdir("d", "D")},
+			base: []state.Item{kept("d")}, want: "d=record\n"},
+		{name: "folder kept only here, then deleted here and made in Drive again",
+			remoteDirs: []gdrive.File{rdir("d", "D")},
+			base:       []state.Item{kept("d")}, want: "d=create folder here\n"},
 		{name: "file here, folder in Drive: left alone",
 			local:      []localfs.File{lfile("x", "v1", t0)},
 			remote:     []gdrive.File{rfile("x/inner", "i", "v1")},

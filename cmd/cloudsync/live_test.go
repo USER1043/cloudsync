@@ -345,3 +345,22 @@ func TestNewSessionAfterMove(t *testing.T) {
 		t.Errorf("unsynced = %v, want only New/Notes", s.unsynced)
 	}
 }
+
+// A folder deleted in Drive but kept here for its unsynced files has a
+// record without a Drive ID, and isn't in Drive as far as a live pass knows.
+func TestPlanLiveKeptFolder(t *testing.T) {
+	f := newLiveFixture(t)
+	for _, rel := range []string{"Kept", "Gone", "Used"} {
+		if err := f.db.Put(f.ctx, state.Item{Root: "R", Rel: rel, IsDir: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.write("Kept/node_modules/m.js", "ignored", f.old)
+	f.write("Used/new.txt", "new", f.old)
+
+	l, _ := f.plan(0)
+	want := []string{"forget Gone", "upload Used/new.txt"}
+	if got := opsOf(l.run.Actions); !slices.Equal(got, want) {
+		t.Errorf("plan %q, want %q", got, want)
+	}
+}

@@ -27,9 +27,15 @@ func (fx *fixture) live(ctx context.Context, lookFirst bool) (*Result, error) {
 	}
 	tree := &gdrive.Tree{}
 	for _, it := range base {
+		if it.IsDir {
+			if it.DriveID != "" { // else kept only here, as in treeFromBase
+				tree.Folders = append(tree.Folders, gdrive.File{ID: it.DriveID, Rel: it.Rel})
+			}
+			continue
+		}
 		tree.Files = append(tree.Files, gdrive.File{ID: it.DriveID, Rel: it.Rel, MD5: it.MD5, Size: it.Size})
 	}
-	p := reconcile.Reconcile(reconcile.Input{Local: scan.Files, Remote: tree.Files, Base: base,
+	p := reconcile.Reconcile(reconcile.Input{Local: scan.Files, LocalDirs: scan.Dirs, Remote: tree.Files, RemoteDirs: tree.Folders, Base: base,
 		Hash: func(rel string) (string, error) { return localfs.MD5File(fx.local + "/" + rel) }})
 	return Sync(ctx, fx.drive, fx.db, Options{Root: "MyFiles", Local: fx.local, RootID: fx.rootID, Label: "Linux",
 		Workers: 1, LookFirst: lookFirst}, scan, tree, p)

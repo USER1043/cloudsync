@@ -368,7 +368,13 @@ func (r *rec) keptUnder(rel string, trash Op) bool {
 func (r *rec) dir(rel string) (Action, bool) {
 	hasL := r.ld[rel]
 	f, hasR := r.rd[rel]
-	_, hasB := r.bd[rel]
+	b, hasB := r.bd[rel]
+	// A record without a Drive ID is a folder that was deleted in Drive but
+	// kept here for what it holds (state.Item.DriveID).
+	keptHere := hasB && b.DriveID == ""
+	if keptHere && hasR {
+		hasB = false // made in Drive again since: a new folder there
+	}
 	act := func(op Op, note string) (Action, bool) {
 		return Action{Rel: rel, Op: op, Dir: true, DriveID: f.ID, Note: note}, true
 	}
@@ -378,6 +384,8 @@ func (r *rec) dir(rel string) (Action, bool) {
 			return act(Record, "")
 		}
 		return Action{}, false
+	case hasL && keptHere:
+		return Action{}, false // uploads inside it, if any, make it in Drive again
 	case hasL && hasB:
 		if r.keptUnder(rel, TrashLocal) {
 			return act(MkdirRemote, "deleted in Drive but has new or edited files here")

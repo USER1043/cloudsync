@@ -71,7 +71,7 @@ type Item struct {
 	Root       string // root name from the config
 	Rel        string // true path: slash-separated, relative to the root, as in Drive
 	LocalName  string // the stand-in name on Windows (package winname); "" if the local name is the true name
-	DriveID    string
+	DriveID    string // "" for a folder deleted in Drive but kept here for the unsynced files in it
 	IsDir      bool
 	Size       int64
 	MD5        string

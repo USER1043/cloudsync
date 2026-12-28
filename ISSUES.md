@@ -32,7 +32,8 @@ In this order. Discuss the design with the owner before coding.
    `setup.go` and `setup_linux.go`; and, after the first release, the
    Linux tarball with `installer/install.sh`, both a fresh install and
    one over a running CloudSync (it should run `update`).
-5. **Kept folders listed in every plan** (#12).
+5. **Install the fix for kept folders (#31)** on Fedora (done on Windows
+   2026-12-29), then decide about folders kept in Drive (#12).
 6. **Install the build with rename detection (#6), start-up reminders (#17),
    the CloudSync window (#24) and the Linux tray icon** on both systems (done
    on Windows 2026-12-23). All three passed live tests
@@ -59,7 +60,7 @@ In this order. Discuss the design with the owner before coding.
 | 9 | On Windows, commands run by the Claude desktop app use a different state folder | worked around |
 | 10 | The Windows watcher could miss a change made right after it started | fixed |
 | 11 | Two tests fail on Windows because they create names Windows can't store | fixed |
-| 12 | A folder kept because it holds unsynced files is listed for removal in every plan | open |
+| 12 | A folder kept because it holds unsynced files is listed for removal in every plan | fixed for folders kept here (installed on Windows, not yet on Fedora); open for folders kept in Drive |
 | 17 | Conflicts were notified once, and items that can't sync never | fixed; verified live on Fedora |
 | 18 | Stopping mid-upload could leave a duplicate file in Drive | fixed; tested with the fake Drive |
 | 19 | Start-up took 2 to 3 minutes | fixed; measured on Fedora |
@@ -74,6 +75,7 @@ In this order. Discuss the design with the owner before coding.
 | 28 | `status` says a file is waiting to upload, but the running sync leaves it for the next full sync | fixed for failed downloads; otherwise open |
 | 29 | Hovering over the Windows tray icon showed nothing | fixed; confirmed by the owner |
 | 30 | A first sync keeps two copies of a file that has a different name or folder on each computer | open; existing duplicates cleaned up by hand |
+| 31 | A kept folder's old record can point at a folder that was moved in Drive | fixed; verified live and installed on Windows; not yet on Fedora |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -341,9 +343,10 @@ In this order. Discuss the design with the owner before coding.
   gone from Drive, still here" each time and plans the removal again.
 - **Impact:** nothing is lost, but the plan is misleading, and the folders
   count as changes on every run.
-- **Possible fix:** forget the folder's record when it is kept (it is then
-  a local-only folder with nothing to sync), or have `reconcile.Skips`
-  cover folders whose only contents are unsynced. Decide with the owner.
+- **Fix (kept here):** the kept folder's record loses its Drive ID (#31),
+  which the reconciler reads as "only here, nothing to do".
+- **Still open (kept in Drive):** a folder deleted here but kept in Drive for
+  the Google Docs in it is still listed under "Trash in Drive" each time.
 
 ## 13. No installer: the program was only copied by `cloudsync start`, and wasn't on the Windows PATH
 
@@ -617,3 +620,29 @@ In this order. Discuss the design with the owner before coding.
   empty files, and hash only files whose size matches one in Drive. Folders
   that differ only in spaces or punctuation could be listed too. Decide with
   the owner.
+
+## 31. A kept folder's old record can point at a folder that was moved in Drive
+
+- **Found:** 2026-12-29, after a kept folder was deleted by hand on Windows.
+- **Symptom:** `Old/` had been moved to `General/Old/` in Drive, but was kept
+  here because it held an ignored file (#12). Once it was deleted here, the
+  log said `kept  Old/ (deleted on the other side, but still holds files
+  CloudSync doesn't sync in Drive)`, though Drive had no `Old/` any more.
+- **Cause:** keeping the folder leaves its record in the state DB, with its
+  Drive ID, and that ID now belongs to `General/Old/`. The live sync
+  after the local delete planned `TrashRemote` for `Old/` with that ID.
+  (Seen in the log, Drive and an older copy of the state DB, then
+  reproduced in tests.)
+- **Impact:** `removeFolders` only trashes a Drive folder that is empty, so
+  nothing was lost. But an empty moved folder would have been trashed, and
+  anything new in the kept `Old/` went to `General/Old/` in Drive (seen once,
+  with an empty folder).
+- **Fix:** a folder kept here is recorded without its Drive ID. The live sync
+  then doesn't count it as being in Drive: deleting it here only forgets it,
+  and a new file in it makes a new `Old/` in Drive. The record itself stays,
+  or the folder would look new and be created in Drive again. Records from
+  before the fix are corrected by the next start-up sync.
+  Tests: `internal/engine/kept_test.go`. Live on Windows against
+  `CloudSync-Test`, the build before the fix trashed the wrong folder and
+  misplaced the new file; the fixed one did neither, and corrected the old
+  build's records in one sync.

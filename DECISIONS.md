@@ -62,6 +62,9 @@ and change one only after discussing it. Problems and open work are in
   file could be lost. Keep both copies as a conflict for the user to
   resolve. Only trash a file when one side deleted it and the other left
   it untouched.
+- **A folder deleted in Drive but kept here** for its unsynced files (ignored
+  files, git repos) stays only here. It goes back to Drive when something in it
+  needs syncing (`ISSUES.md` #31).
 
 ## Renames and moves (`ISSUES.md` #6)
 

@@ -691,7 +691,8 @@ func (s *run) trashRemote(rel, id string) error {
 // files are gone, deepest first: here with a plain remove, which only works
 // on an empty folder, and in Drive after checking it holds nothing at all.
 // A folder that still holds something, such as ignored files or Google Docs,
-// stays where it is, and so does its record.
+// stays where it is. One kept here is recorded without its Drive ID: that
+// Drive folder is gone from this path, and may have been moved elsewhere.
 func (s *run) removeFolders(dirs []reconcile.Action) {
 	slices.SortFunc(dirs, func(a, b reconcile.Action) int {
 		return cmp.Or(cmp.Compare(strings.Count(b.Rel, "/"), strings.Count(a.Rel, "/")), cmp.Compare(a.Rel, b.Rel))
@@ -709,6 +710,9 @@ func (s *run) removeFolders(dirs []reconcile.Action) {
 			abs := s.abs(a.Rel)
 			if entries, err := os.ReadDir(abs); err == nil && len(entries) > 0 {
 				keep(a.Rel, "here")
+				if err := s.record(state.Item{Root: s.opt.Root, Rel: a.Rel, IsDir: true, SyncedAt: s.now.Unix()}); err != nil {
+					fail(a.Rel, err)
+				}
 				continue
 			}
 			if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -80,12 +80,15 @@ func newSession(in *inspection, run *reconcile.Plan, base []state.Item) *session
 }
 
 // treeFromBase is Drive as this computer last synced it, according to the
-// state DB.
+// state DB. Folders kept only here (state.Item.DriveID) are not in it.
 func treeFromBase(base []state.Item) *gdrive.Tree {
 	t := &gdrive.Tree{}
 	for _, it := range base {
 		f := gdrive.File{ID: it.DriveID, Rel: it.Rel, MD5: it.MD5, Size: it.Size}
 		if it.IsDir {
+			if it.DriveID == "" {
+				continue
+			}
 			f.MimeType = "application/vnd.google-apps.folder"
 			t.Folders = append(t.Folders, f)
 		} else {
