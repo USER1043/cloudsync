@@ -74,7 +74,7 @@ In this order. Discuss the design with the owner before coding.
 | 27 | Tray menu items were not greyed out when they could do nothing | fixed; not yet seen on Windows |
 | 28 | `status` says a file is waiting to upload, but the running sync leaves it for the next full sync | fixed for failed downloads; otherwise open |
 | 29 | Hovering over the Windows tray icon showed nothing | fixed; confirmed by the owner |
-| 30 | A first sync keeps two copies of a file that has a different name or folder on each computer | open; existing duplicates cleaned up by hand |
+| 30 | A first sync keeps two copies of a file that has a different name or folder on each computer | fixed: reported before the first sync; tested with made-up files, not yet on a real first sync |
 | 31 | A kept folder's old record can point at a folder that was moved in Drive | fixed; verified live and installed on Windows; not yet on Fedora |
 
 ## 1. Names that Windows can't store are skipped
@@ -613,13 +613,18 @@ In this order. Discuss the design with the owner before coding.
 - **Cleaned up** (2026-12-28): a one-off script on Fedora trashed the copies
   that were byte-for-byte identical and merged the split folders into
   Fedora's names. The running sync carried this to Drive as moves.
-- **Possible fix:** have the first `plan` and `sync` list files that exist
-  only here and only in Drive but have the same size and MD5, as "same
-  content under another path", before anything is copied. Report only:
-  a first sync must still never delete, and copies can be deliberate. Skip
-  empty files, and hash only files whose size matches one in Drive. Folders
-  that differ only in spaces or punctuation could be listed too. Decide with
-  the owner.
+- **Fix (2026-12-29):** the first `plan` and `sync` list, before anything is
+  copied, files that are only here and only in Drive but have the same size
+  and MD5, and folders whose names differ only in case, spaces or punctuation
+  (`internal/plan/elsewhere.go`). Report only: a first sync still never
+  deletes, and copies can be deliberate. Folders are listed too because most
+  files in the split folders had no identical copy, so comparing content
+  alone would have missed them.
+- **Not found:** a file renamed and edited; folders with really different
+  names, unless files inside are identical; and pairs an interrupted first
+  sync had already copied. Empty files are left out.
+- **Also fixed:** cut-off lists in `sync` said "use --all", which only `plan`
+  has.
 
 ## 31. A kept folder's old record can point at a folder that was moved in Drive
 

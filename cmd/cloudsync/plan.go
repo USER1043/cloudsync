@@ -162,6 +162,11 @@ type inspection struct {
 	tree         *gdrive.Tree // Drive listing with ignored items removed
 	driveIgnored []string     // Drive paths the ignore rules and size limit left out
 	plan         *plan.Plan   // first-sync plan, once planFirst has run
+
+	// What the first sync may be about to keep twice; also set by planFirst.
+	sameContent    []plan.Group // files with the same content at different paths
+	similarFolders []plan.Group // folders with nearly the same name
+	unread         []plan.Item  // files that could not be read to compare them
 }
 
 // inspect scans a root and, when d is not nil, lists its Drive folder. It
@@ -197,8 +202,17 @@ func (in *inspection) hash(rel string) (string, error) {
 }
 
 // planFirst works out the first-sync plan. It hashes local files that have
-// a Drive file of the same path and size.
-func (in *inspection) planFirst() { in.plan = plan.FirstSync(in.scan.Files, in.tree.Files, in.hash) }
+// a Drive file of the same path and size. It also looks for files and folders
+// that may be the same under another name, which are only reported.
+func (in *inspection) planFirst() {
+	in.plan = plan.FirstSync(in.scan.Files, in.tree.Files, in.hash)
+	in.sameContent, in.unread = in.plan.SameContent(in.tree.Files, in.hash)
+	folders := make([]string, len(in.tree.Folders))
+	for i, f := range in.tree.Folders {
+		folders[i] = f.Rel
+	}
+	in.similarFolders = plan.SimilarFolders(in.scan.Dirs, folders)
+}
 
 // uploadBytes is what the first sync would add to Drive: uploads plus the
 // local copies of conflicting files.
@@ -255,6 +269,30 @@ func printReport(w io.Writer, in *inspection, driveChecked bool, limit int) {
 	printList(w, "Google Docs/Sheets/Slides in Drive (skipped, no file to download)", native, limit)
 	printList(w, "Conflicts", itemLines(in.plan.Of(plan.Conflict)), limit)
 	printList(w, "Downloads", itemLines(in.plan.Of(plan.Download)), limit)
+	printElsewhere(w, in, limit)
+}
+
+// printElsewhere lists the files and folders that may be the same under
+// another name. It comes last, so that it is on screen when `sync` asks
+// whether to start.
+func printElsewhere(w io.Writer, in *inspection, limit int) {
+	printList(w, "Could not be read to look for the same content in Drive", itemLines(in.unread), limit)
+	printList(w, "Same content under another path (here = in Drive)", groupLines(in.sameContent, ""), limit)
+	printList(w, "Folders with nearly the same name (here = in Drive)", groupLines(in.similarFolders, "/"), limit)
+	if len(in.sameContent)+len(in.similarFolders) > 0 {
+		fmt.Fprint(w, "\nThe first sync keeps both of each. If they should be one, don't start it yet:\n"+
+			"rename or move them here to match Drive, then run `cloudsync plan` again.\n")
+	}
+}
+
+// groupLines shows each group on one line, with suffix after every path.
+func groupLines(groups []plan.Group, suffix string) []string {
+	join := func(rels []string) string { return strings.Join(rels, suffix+", ") + suffix }
+	lines := make([]string, len(groups))
+	for i, g := range groups {
+		lines[i] = join(g.Here) + " = " + join(g.Drive)
+	}
+	return lines
 }
 
 // standIns lists every synced entry whose name Windows stores as a stand-in.
@@ -343,7 +381,7 @@ func printList(w io.Writer, title string, lines []string, limit int) {
 	fmt.Fprintf(w, "\n%s (%d):\n", title, len(lines))
 	for i, l := range lines {
 		if limit >= 0 && i == limit {
-			fmt.Fprintf(w, "  ... and %d more (use --all)\n", len(lines)-limit)
+			fmt.Fprintf(w, "  ... and %d more (`cloudsync plan --all` lists them)\n", len(lines)-limit)
 			break
 		}
 		fmt.Fprintf(w, "  %s\n", l)

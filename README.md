@@ -277,6 +277,11 @@ disappear once their problem is gone. `cloudsync status` lists recent ones.
 - If the same file differs on both sides, both copies are kept: Drive's version
   keeps the name and the local one becomes
   `name (conflict Windows 2026-10-27 1432).ext`, which is uploaded too.
+- Before anything is copied, `plan` and `sync` list files that have the same
+  content under another name or folder in Drive, and folders whose names differ
+  only in case, spaces or punctuation (`Maths&Stats` and `Maths & Stats`).
+  They are only listed: the first sync would keep both. To end up with one,
+  rename or move them to match Drive first, then run `plan` again.
 - Every transfer is verified against Drive's MD5 checksum. Downloads go to a
   `.name.cloudsync-partial` file and are moved into place only once verified.
   Modified times are kept in both directions.

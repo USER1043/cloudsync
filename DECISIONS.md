@@ -43,6 +43,11 @@ and change one only after discussing it. Problems and open work are in
   exist on one side only, leave identical files alone (by checksum), and
   **keep both** copies when content differs
   (`name (conflict Linux 2026-10-27 1432).ext`). It never deletes anything.
+- **It reports possible doubles before copying anything** (owner,
+  2026-12-29, `ISSUES.md` #30): files with the same content under another
+  path, and folders whose names differ only in case, spaces or punctuation.
+  Report only: copies can be deliberate, so the owner renames them or lets
+  both be kept. `sync --yes` prints the report and carries on.
 - **Fedora's folder layout is the final one.**
 
 ## Deletes

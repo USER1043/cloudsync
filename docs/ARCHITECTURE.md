@@ -105,6 +105,10 @@ true paths through a `winname.Map`. `MD5File`.
 ### `internal/plan`
 
 `FirstSync`: the pure union-merge planner. Exact path matching.
+`elsewhere.go` finds what a first sync may be about to keep twice:
+`SameContent` (same size and MD5 at another path) and `SimilarFolders` (names
+that differ only in case, spaces or punctuation). `plan` and `sync` print
+both; they never change the plan.
 
 ### `internal/reconcile`
 
