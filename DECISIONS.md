@@ -90,13 +90,15 @@ and change one only after discussing it. Problems and open work are in
 
 ## When syncing happens
 
-- **Drive is checked once per boot** (when `cloudsync run` starts), and
-  when the owner runs `cloudsync sync` by hand. There is no periodic Drive
-  poll: phone edits arrive at the next boot. The owner rarely edits on the
-  phone and usually shuts the laptop down, so a laptop that only sleeps not
-  re-checking is accepted. The README documents the trade-off ("When Drive
-  is checked"). If wanted later: a change-feed check every ~10 min, on
-  resume from sleep and on network return.
+- **Drive is checked at start, then every minute** while `cloudsync run`
+  runs (owner, 2026-12-30; before, only at start). Each check is one small
+  request to Drive's change feed. Only if an entry concerns a synced folder
+  is that folder compared in full, as at start, with the same rules for
+  conflicts and deletes. No copy of Drive's tree is kept, and the position in
+  the feed is kept only in memory.
+- **Local changes go first:** a check waits for a pass that is due, none runs
+  while paused, and a shutdown stops one in progress. A failed check is only
+  logged, once: working offline isn't a problem to report.
 - **Local edits upload live:** a watcher signal, then about 1 s of quiet
   (30 s at most), then a full local rescan compared with the state DB;
   files changed in the last second wait for the next pass (owner,

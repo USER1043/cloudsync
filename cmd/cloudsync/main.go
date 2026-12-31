@@ -37,9 +37,8 @@ Commands:
             --all  list every held delete  --yes  don't ask for confirmation
   run       Keep syncing in the background: catch up with Drive first (as
             sync --yes does, holding big deletes for you), then upload local
-            changes a few seconds after they happen. Drive is checked again
-            at the next start or sync. Ctrl-C uploads the last changes and
-            stops. Needs a first sync with sync. Shows desktop notifications
+            changes a few seconds after they happen and check Drive every
+            minute. Ctrl-C uploads the last changes and stops. Needs a first sync with sync. Shows desktop notifications
             for what needs you (held deletes, conflicts, sign-in, Drive full).
   tray      The CloudSync icon in the system tray. Its menu shows the status
             and can sync now, pause, stop and start the background sync, open

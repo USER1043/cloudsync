@@ -16,7 +16,8 @@ func pauseDaemon(t *testing.T) *daemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { w.Close() })
-	return &daemon{log: io.Discard, w: w, st: newStatusKeeper(t.TempDir()), ctl: make(chan ctlOp, 8), stopping: make(chan struct{}, 1)}
+	return &daemon{log: io.Discard, w: w, st: newStatusKeeper(t.TempDir()), ctl: make(chan ctlOp, 8), stopping: make(chan struct{}, 1),
+		runCheck: func(context.Context) (bool, error) { return false, nil }}
 }
 
 func (dm *daemon) state() string {

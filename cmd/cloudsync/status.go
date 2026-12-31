@@ -45,6 +45,7 @@ type runStatus struct {
 	Detail   string    `json:"detail"` // what's wrong, if anything
 	Since    time.Time `json:"since"`  // when State began
 	Warnings []warning `json:"warnings,omitempty"`
+	Checked  time.Time `json:"checked,omitzero"` // when Drive was last asked for changes
 	Issues   []issue   `json:"issues,omitempty"` // for the window
 	Recent   []recent  `json:"recent,omitempty"` // newest first; kept across starts
 }
@@ -146,6 +147,14 @@ func (k *statusKeeper) set(state, detail string) {
 		k.st.Since = time.Now()
 	}
 	k.st.State, k.st.Detail = state, detail
+	k.save()
+}
+
+// checked records that Drive was asked for changes just now.
+func (k *statusKeeper) checked() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.st.Checked = time.Now()
 	k.save()
 }
 
@@ -285,7 +294,7 @@ func runStatusCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	for _, root := range e.cfg.Roots {
-		if err := printRootStatus(ctx, w, root, m, db, time.Now()); err != nil {
+		if err := printRootStatus(ctx, w, root, m, db, st.Checked, time.Now()); err != nil {
 			return fmt.Errorf("root %q: %w", root.Name, err)
 		}
 	}
@@ -320,7 +329,7 @@ func printRunState(w io.Writer, st runStatus, running bool, now time.Time) {
 	}
 }
 
-func printRootStatus(ctx context.Context, w io.Writer, root config.Root, m *filter.Matcher, db *state.DB, now time.Time) error {
+func printRootStatus(ctx context.Context, w io.Writer, root config.Root, m *filter.Matcher, db *state.DB, checked, now time.Time) error {
 	local, err := root.LocalPath()
 	if err != nil {
 		return err
@@ -337,8 +346,12 @@ func printRootStatus(ctx context.Context, w io.Writer, root config.Root, m *filt
 		t, _ := time.Parse(time.RFC3339, v)
 		return t
 	}
-	if t := meta(metaLastCheck); !t.IsZero() {
-		fmt.Fprintf(w, "Drive last checked: %s. It's checked when `cloudsync run` starts and by `cloudsync sync`.\n", when(t, now))
+	last := meta(metaLastCheck)
+	if checked.After(last) {
+		last = checked
+	}
+	if !last.IsZero() {
+		fmt.Fprintf(w, "Drive last checked: %s. It's checked every minute while CloudSync runs in the background.\n", when(last, now))
 	}
 	if t := meta(metaLastUpload); !t.IsZero() {
 		fmt.Fprintf(w, "Last upload: %s\n", when(t, now))

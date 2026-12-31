@@ -146,34 +146,29 @@ already in Drive stays there and simply stops syncing.
 | `cloudsync start` | Keeps CloudSync syncing in the background from now on: installs the program (the first time), starts it at every login, and starts it now. Needs the first sync done |
 | `cloudsync stop` | Stops the background sync (after its last uploads) and doesn't start it at login any more. Files, settings and sign-in are kept |
 | `cloudsync update` | Run from a newer build: replaces the installed program, restarts the background sync on it, and goes back to the previous version if the new one doesn't start |
-| `cloudsync run` | The background sync itself, in the terminal: catches up with Drive at start (as `sync --yes`, holding big deletes for you), then uploads local changes a few seconds after they settle. Ctrl-C uploads the last changes and stops. `start` runs this for you |
+| `cloudsync run` | The background sync itself, in the terminal: catches up with Drive at start (as `sync --yes`, holding big deletes for you), then uploads local changes a few seconds after they settle and checks Drive every minute. Ctrl-C uploads the last changes and stops. `start` runs this for you |
 | `cloudsync status` | Whether the background sync is going, when Drive was last checked, what's waiting to upload, held deletes, and recent warnings |
 | `cloudsync logout` | Revokes the token with Google and removes it |
 
-### When Drive is checked (a deliberate trade-off)
+### When Drive is checked
 
-`cloudsync run` sends your changes **up** to Drive within seconds, but it
-**checks Drive for changes made elsewhere only when it starts** (normally at
-boot or login), or when you run `cloudsync sync` by hand.
+`cloudsync run` sends your changes **up** to Drive within seconds. It checks
+Drive for changes made elsewhere when it starts, and then **about once a
+minute** while it runs.
 
-- **What this means:** an edit made on your phone, or on another computer,
-  while this computer is running shows up here at the next start, not
-  straight away. Closing the lid to sleep isn't a start: a laptop that sleeps
-  for days without being shut down picks up those changes only at its next
-  boot or `cloudsync sync`.
-- **Why:** CloudSync was built for a dual-boot laptop that is shut down
-  often, where the phone is mostly for reading files, and where only one OS
-  runs at a time. There, checking once per boot is enough, and Drive is never
-  queried while you work.
-- **Nothing is lost either way:** if you edit a file here that was also
-  changed in Drive since the last check, CloudSync notices when it uploads
-  and keeps both copies (`name (conflict ...)`) instead of overwriting.
-- **If that doesn't fit how you work** (you edit on the phone a lot, or you
-  mostly sleep the computer instead of shutting it down), run
-  `cloudsync sync` when you want Drive's changes now, or restart
-  `cloudsync run`. Checking Drive while running (every few minutes, on wake
-  from sleep and when the network returns) would be a small change; it isn't
-  built because its author doesn't need it.
+- **What this means:** an edit, rename or delete made on your phone or on
+  another computer shows up here within a minute or two. Files deleted there
+  go to this computer's trash; big deletes wait for your approval.
+- **Each check is small:** CloudSync asks Drive only what changed. It lists the
+  whole synced folder only if something in it did.
+- **If you edit a file in both places,** CloudSync keeps both copies
+  (`name (conflict ...)`) instead of overwriting.
+- **A file that is open here** while a new version arrives from Drive: reload
+  it before you go on. Saving the old version from the open program counts as
+  a new edit and replaces the one from Drive (which stays in Drive's version
+  history).
+- **To check right away,** run `cloudsync sync`. While syncing is paused, Drive
+  isn't checked.
 
 ### The tray icon
 

@@ -93,6 +93,54 @@ func (c *Client) StartPageToken(ctx context.Context) (string, error) {
 	return tok, err
 }
 
+// Change is an entry in the Drive change feed: an item as it is now.
+type Change struct {
+	ID      string
+	Gone    bool // in the trash, deleted, or no longer visible to the user
+	Folder  bool
+	Native  bool // a Google Doc, shortcut or the like: nothing to download
+	Name    string
+	MD5     string
+	Parents []string
+}
+
+// Changes returns what changed anywhere in the user's Drive since token, one
+// page at a time, and the token to go on from; more reports whether there is
+// another page. It is a single attempt, without retries: the caller asks
+// again soon anyway.
+func (c *Client) Changes(ctx context.Context, token string) (list []Change, next string, more bool, err error) {
+	r, err := c.srv.Changes.List(token).Spaces("drive").PageSize(1000).
+		Fields("nextPageToken, newStartPageToken, changes(fileId, removed, file(name, mimeType, md5Checksum, parents, trashed))").
+		Context(ctx).Do()
+	if err != nil {
+		return nil, "", false, fmt.Errorf("checking Drive for changes: %w", err)
+	}
+	for _, ch := range r.Changes {
+		if ch.FileId == "" { // about a shared drive itself
+			continue
+		}
+		out := Change{ID: ch.FileId, Gone: ch.Removed || ch.File == nil}
+		if f := ch.File; f != nil {
+			out.Gone = out.Gone || f.Trashed
+			out.Folder = f.MimeType == folderMime
+			out.Native = !out.Folder && strings.HasPrefix(f.MimeType, googleAppsPrefix)
+			out.Name, out.MD5, out.Parents = f.Name, f.Md5Checksum, f.Parents
+		}
+		list = append(list, out)
+	}
+	if r.NextPageToken != "" {
+		return list, r.NextPageToken, true, nil
+	}
+	return list, r.NewStartPageToken, false, nil
+}
+
+// TokenExpired reports whether Google no longer accepts a change feed token,
+// so the caller needs a new one and a full look at Drive.
+func TokenExpired(err error) bool {
+	var ge *googleapi.Error
+	return errors.As(err, &ge) && (ge.Code == http.StatusBadRequest || ge.Code == http.StatusNotFound || ge.Code == http.StatusGone)
+}
+
 // File is a file or folder stored in Drive.
 type File struct {
 	ID       string

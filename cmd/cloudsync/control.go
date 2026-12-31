@@ -47,7 +47,7 @@ func phaseOf(st runStatus, running bool) notify.Phase {
 		return notify.PhaseIdle
 	case stateWaiting:
 		return notify.PhaseWaiting
-	case "uploading", "pausing":
+	case "uploading", stateFromDrive, "pausing":
 		return notify.PhaseWorking
 	case "offline", "slowed down by Google", "paused: Drive is full", "waiting for Google Drive", "failing", "retrying files that failed":
 		return notify.PhaseTrouble
@@ -56,6 +56,9 @@ func phaseOf(st runStatus, running bool) notify.Phase {
 	}
 	return notify.PhaseStarting // "starting", "catching up with Drive", or not known yet
 }
+
+// stateFromDrive is runStatus.State while changes made in Drive are fetched.
+const stateFromDrive = "getting changes from Drive"
 
 // stateNeedsYou is runStatus.State after the sync stopped for something only
 // the owner can fix; the warning under stoppedKey says what.

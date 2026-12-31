@@ -205,7 +205,7 @@ func (dm *daemon) remind(root string, o openIssues, show bool) bool {
 }
 
 // stuckFile is a file the catch-up couldn't download. A live pass doesn't
-// see Drive, so it can't retry it: it waits for the next start.
+// see Drive, so it can't retry it: it waits for the next catch-up.
 type stuckFile struct {
 	filter.Issue
 	driveID string

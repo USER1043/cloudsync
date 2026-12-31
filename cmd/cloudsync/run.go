@@ -34,6 +34,7 @@ const (
 	quiet        = time.Second      // a live pass waits for the folder to be still this long
 	maxDelay     = 30 * time.Second // but no longer than this after the first change, if changes never stop
 	rescanEvery  = time.Hour        // a pass even without changes, in case the watcher missed one
+	driveEvery   = time.Minute      // ask Drive whether something changed there
 	flushTimeout = 40 * time.Second // the last pass at exit gives up after this, inside Fedora's 45 s stop timeout
 	minRetry     = 30 * time.Second // after a failure, wait this long, doubling each time...
 	maxRetry     = 5 * time.Minute  // ...up to this
@@ -46,7 +47,8 @@ var errNoFirstSync = errors.New("this folder hasn't had its first sync yet. Run 
 	"(it shows what it will do and asks), then `cloudsync start`")
 
 // daemon is `cloudsync run`: a catch-up with Drive at start, then live
-// passes that upload local changes as they happen.
+// passes that upload local changes as they happen, and a look at Drive every
+// minute (drivecheck.go).
 type daemon struct {
 	cfg      config.Config
 	m        *filter.Matcher
@@ -54,7 +56,7 @@ type daemon struct {
 	log      io.Writer
 	w        *watch.Watcher
 	stuck    map[string][]stuckFile // per root: files that can't be downloaded
-	sessions []*session             // complete before live passes or shutdown hooks run
+	sessions []*session             // complete before live passes or shutdown hooks run; then changed only under mu
 
 	guard    *shutdown.Guard    // nil if shutdowns can't be watched
 	stop     context.CancelFunc // ends the daemon, which then flushes
@@ -71,7 +73,11 @@ type daemon struct {
 	askMu    sync.Mutex      // guards asked
 	asked    map[string]bool // conflicts with a question on screen, by askKey
 
-	runPass func(ctx context.Context, settleFor time.Duration) (soon, failed bool, err error) // pass; tests replace it
+	runPass  func(ctx context.Context, settleFor time.Duration) (soon, failed bool, err error) // pass; tests replace it
+	runCheck func(ctx context.Context) (synced bool, err error)                                // checkDrive; tests replace it
+
+	feed      string // position in the Drive change feed; "" if not known
+	feedFails bool   // the last look at the feed failed
 
 	failing atomic.Bool // the last pass failed; Windows doesn't hold a shutdown for it
 
@@ -84,8 +90,10 @@ type daemon struct {
 	// only by the catch-up and the live loop, one after the other.
 	offlineSince, troubleSince time.Time
 
-	mu     sync.Mutex
-	listed map[*session]bool // sessions whose pending list was saved at this shutdown
+	mu        sync.Mutex
+	listed    map[*session]bool  // sessions whose pending list was saved at this shutdown
+	noChecks  bool               // a shutdown has started: Drive isn't checked any more
+	stopCheck context.CancelFunc // stops the Drive check in progress; nil if there is none
 }
 
 func runRun(ctx context.Context, args []string) error {
@@ -384,6 +392,8 @@ func count(n int, one, many string) string {
 func (dm *daemon) catchUpAll(ctx context.Context) error {
 	roots := dm.cfg.Roots
 	delay := minRetry
+	// From before Drive is listed, so nothing is missed in between.
+	dm.startFeed(ctx)
 	// What waits for the owner is shown first: the catch-up may take a while,
 	// or not work at all without a connection. It then brings this up to date.
 	for _, root := range roots {
@@ -395,7 +405,7 @@ func (dm *daemon) catchUpAll(ctx context.Context) error {
 			root := roots[i]
 			var s *session
 			var err error
-			if dm.interruptible(ctx, func(ctx context.Context) { s, err = dm.catchUp(ctx, root) }) && err != nil {
+			if dm.interruptible(ctx, func(ctx context.Context) { s, err = dm.catchUp(ctx, root, nil) }) && err != nil {
 				if err := dm.waitPaused(ctx, nil); err != nil {
 					return err
 				}
@@ -462,8 +472,9 @@ func (dm *daemon) waitPaused(ctx context.Context, retry <-chan time.Time) error 
 
 // catchUp brings root and its Drive folder in sync: a full Drive listing,
 // a local scan and a two-way sync. Deletes the big-delete guard holds stay
-// held for `cloudsync deletes`.
-func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, error) {
+// held for `cloudsync deletes`. was is nil at start; later, when something
+// changed in Drive, it is the session that the new one takes over from.
+func (dm *daemon) catchUp(ctx context.Context, root config.Root, was *session) (*session, error) {
 	db, closeState, err := openState(ctx, dm.log)
 	if err != nil {
 		return nil, err
@@ -479,8 +490,13 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 			return nil, err
 		}
 	}
-	dm.logf("%s: catching up with Drive...", root.Name)
-	dm.st.set("catching up with Drive", root.Name)
+	if was == nil {
+		dm.logf("%s: catching up with Drive...", root.Name)
+		dm.st.set("catching up with Drive", root.Name)
+	} else {
+		dm.logf("%s: something changed in Drive; comparing...", root.Name)
+		dm.st.set(stateFromDrive, root.Name)
+	}
 	names, err := loadNames(ctx, db, root.Name)
 	if err != nil {
 		return nil, err
@@ -494,13 +510,19 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 	if err != nil {
 		return nil, err
 	}
-	dm.warnStale(ctx, root, metaID, in.tree)
+	if was == nil {
+		dm.warnStale(ctx, root, metaID, in.tree)
+	}
 	l, err := planLater(ctx, in, db, reconcile.Undecided)
 	if err != nil {
 		return nil, err
 	}
 	printLater(dm.log, l, listLimit)
 	if err := dm.checkQuota(ctx, l.uploadBytes()); err != nil {
+		return nil, err
+	}
+	twice, err := loadRenames(ctx, db, root.Name)
+	if err != nil {
 		return nil, err
 	}
 	start := time.Now()
@@ -526,7 +548,9 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 		}
 	}
 	dm.ask(root.Name, res.Conflicted)
-	reminded := dm.remind(root.Name, open, true)
+	// Later on, only what is new is worth a reminder.
+	show := was == nil || !was.reminded || !slices.Equal(was.blocked, blocked) || len(open.renamed) > len(twice)
+	reminded := dm.remind(root.Name, open, show)
 	if len(res.Failed) > 0 {
 		dm.logf("%s: %s could not be synced (listed above); CloudSync tries again at the next start, or run `cloudsync sync`.",
 			root.Name, count(len(res.Failed), "file", "files"))
@@ -543,26 +567,59 @@ func (dm *daemon) catchUp(ctx context.Context, root config.Root) (*session, erro
 	s.metaID, s.blocked, s.reminded = metaID, blocked, reminded
 	s.lookFirst = len(res.Failed) > 0
 	dm.watch(s, in)
-	dm.logf("%s: in sync; watching %s for changes.", root.Name, in.local)
+	if was == nil {
+		dm.logf("%s: in sync; watching %s for changes.", root.Name, in.local)
+	}
 	return s, nil
 }
 
 // live runs a pass over every root a few seconds after local changes settle,
 // every hour regardless, and once more, to upload the last changes, when
-// ctx ends.
+// ctx ends. In between it asks Drive every minute whether something changed
+// there; local changes go first.
 func (dm *daemon) live(ctx context.Context) error {
 	hourly := time.NewTicker(rescanEvery)
 	defer hourly.Stop()
+	remote := time.NewTicker(driveEvery)
+	defer remote.Stop()
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	var (
 		sched    schedule
 		failures int
 		shutting bool // a shutdown has started: don't wait for files to settle
+		look     bool // check Drive after the next pass
 	)
 	pass := dm.pass
 	if dm.runPass != nil {
 		pass = dm.runPass
+	}
+	check := dm.checkDrive
+	if dm.runCheck != nil {
+		check = dm.runCheck
+	}
+	// checkNow checks Drive. An error is one only the owner can fix.
+	checkNow := func() error {
+		look = false
+		var synced bool
+		var err error
+		if dm.interruptible(ctx, func(ctx context.Context) { synced, err = check(ctx) }) || ctx.Err() != nil {
+			return nil // the pause or the stop is next
+		}
+		if err != nil || !synced {
+			return err
+		}
+		if failures == 0 {
+			dm.recovered()
+		} else {
+			dm.st.set("retrying files that failed", "")
+		}
+		if dm.paused {
+			dm.st.set(statePaused, "")
+		} else {
+			sched.at(time.Now()) // for changes made meanwhile
+		}
+		return nil
 	}
 	if dm.paused { // during the catch-up, which a "sync now" then finished
 		dm.st.set(statePaused, "")
@@ -589,6 +646,7 @@ func (dm *daemon) live(ctx context.Context) error {
 			case ctlSyncNow:
 				// Also while paused: one pass, then it stays paused.
 				dm.logf("Syncing now, as asked.")
+				look = true
 				sched.at(time.Now())
 			case ctlPause:
 				if shutting {
@@ -598,13 +656,14 @@ func (dm *daemon) live(ctx context.Context) error {
 					dm.paused = true
 					dm.logf("Paused, as asked: changes are not uploaded until you resume.")
 				}
-				sched = schedule{}
+				sched, look = schedule{}, false
 				dm.st.set(statePaused, "")
 			case ctlResume:
 				if dm.paused {
 					dm.paused = false
 					dm.logf("Resumed: catching up with changes made while paused.")
 					// A full rescan, so nothing made during the pause is missed.
+					look = true
 					sched.at(time.Now())
 				}
 			}
@@ -622,6 +681,17 @@ func (dm *daemon) live(ctx context.Context) error {
 		case <-hourly.C:
 			if failures == 0 && !dm.paused {
 				sched.at(time.Now())
+			}
+		case <-remote.C:
+			if dm.paused || shutting {
+				continue
+			}
+			if !sched.next().IsZero() && failures == 0 {
+				look = true // after the pass that is about to run
+				continue
+			}
+			if err := checkNow(); err != nil {
+				return err
 			}
 		case <-timer.C:
 			sched = schedule{}
@@ -672,6 +742,11 @@ func (dm *daemon) live(ctx context.Context) error {
 				// A "sync now" while paused: the pass is done, the pause isn't.
 				dm.st.set(statePaused, "")
 			}
+			if look && err == nil && !shutting {
+				if err := checkNow(); err != nil {
+					return err
+				}
+			}
 		}
 	}
 }
@@ -719,11 +794,12 @@ func (dm *daemon) flush() error {
 // files to settle.
 func (dm *daemon) shutdownStarting(ctx context.Context) {
 	dm.logf("The computer is shutting down.")
+	dm.endChecks() // the last uploads go before anything from Drive
 	select {
 	case dm.stopping <- struct{}{}:
 	default:
 	}
-	for _, s := range dm.sessions {
+	for _, s := range dm.allSessions() {
 		p, err := dm.unsynced(ctx, s)
 		if err == nil && len(p.Files) > 0 {
 			var data []byte
@@ -769,7 +845,7 @@ func (dm *daemon) holding() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	n := 0
-	for _, s := range dm.sessions {
+	for _, s := range dm.allSessions() {
 		p, err := dm.unsynced(ctx, s)
 		if err != nil {
 			return ""

@@ -39,6 +39,8 @@ type session struct {
 
 	blocked  []blockedItem // problems the catch-up found that a local scan can't see
 	reminded bool          // the owner has been shown the open issues since the start
+
+	behind bool // something changed in Drive that this session hasn't seen
 }
 
 // newSession records what the catch-up of in left unsynced: every item of

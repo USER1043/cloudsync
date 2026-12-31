@@ -34,6 +34,7 @@ Commands: `login`, `logout`, `whoami`, `init`, `plan`, `sync`, `deletes`,
 | `deletes.go` | `deletes`, `deletes approve`, `deletes cancel`. Approve and cancel run a full sync with that answer, so held deletes are re-checked first |
 | `run.go` | `cloudsync run`: catch-up per root with retries, then a loop: `internal/watch` signal → `schedule` (1 s quiet, 30 s cap) → live pass; hourly rescan; flush at exit; `fatal` vs retried errors. Also `alert`/`resolve`, `trouble`/`recovered` (quiet until offline 30 min or failing 10 min), `afterSync` (held deletes, conflicts, failing files), `shutdownStarting`, `holding`, `flush` (40 s, skipped at once if `Ping` fails) |
 | `live.go` | `planLive` rescans and reconciles against the state DB standing in for Drive (`treeFromBase`), so a live pass only uploads, moves or trashes in Drive. It skips held deletes, files changed in the last second and the `session`'s unsynced Drive paths; its held deletes join the pending question (`later.live`) |
+| `drivecheck.go` | `checkDrive`, every minute from the live loop: `readFeed` reads Drive's change feed, `concerns` compares its entries with the state DB (so CloudSync's own uploads don't count) and marks a session `behind`; `catchUp` then makes a new session. `endChecks` stops it at shutdown |
 | `reminders.go` | Issues shown at every start until the owner decides: `findOpen` works them out from the scan (conflict copies by name, `engine.ConflictOriginal`) and the state DB (files renamed in two places, `renamed_twice:<root>`); `remind` shows them, or takes them down when over |
 | `pending.go` | The unsynced-files list saved at shutdown; `catchUp` warns about other computers' stale lists (`warnStale`) and removes this computer's own |
 | `errors.go` | `classify`/`describe` turn errors into plain words with a fix (offline, Google failing, rate limit, sign-in, Drive full, root folder, local file problems). Used for logs, `main`'s errors and `engine.Options.Explain` |
@@ -78,6 +79,7 @@ Drive v3:
 - Folders: `EnsureFolder` looks first; `CreateFolder` skips the lookup and
   looks only on a retry.
 - Listing: `ListTree`, `Tree.Filter`, `HasChildren`, `Stat`.
+- Change feed: `StartPageToken`, `Changes` (one page, no retries), `TokenExpired`.
 - Transfers: chunked resumable uploads (8 MiB chunks), downloads, `Update`
   in place (refuses with `ErrChanged` if Drive's copy isn't the last-synced
   checksum), `Move` (same check, plus name and parent), `Trash`. `countingTransport` counts upload progress.
