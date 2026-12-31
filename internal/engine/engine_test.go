@@ -35,6 +35,7 @@ type fakeDrive struct {
 	updates          int      // Update calls that replaced content
 	moves            int      // Move calls that moved something
 	uploaded         func()   // called as an upload finishes, if set
+	downloading      func()   // called during a download, if set
 }
 
 type node struct {
@@ -115,6 +116,9 @@ func (f *fakeDrive) Download(_ context.Context, id string, w io.Writer) error {
 	f.mu.Lock()
 	n := f.nodes[id]
 	f.mu.Unlock()
+	if f.downloading != nil {
+		f.downloading()
+	}
 	_, err := w.Write(n.data)
 	return err
 }
@@ -855,6 +859,25 @@ func TestSyncKeepsFilesEditedAfterScan(t *testing.T) {
 	res, _ = fx.resync(nil)
 	if res.Uploaded != 1 || res.Conflicts != 1 || len(res.Failed) != 0 {
 		t.Errorf("next run %+v", res)
+	}
+}
+
+// An edit saved while Drive's version downloads is not overwritten.
+func TestSyncKeepsFileEditedDuringDownload(t *testing.T) {
+	fx := synced(t, map[string]string{"a.txt": "one"})
+	fx.drive.edit(t, fx.rootID, "a.txt", "from the phone")
+	fx.drive.downloading = func() { fx.edit("a.txt", "typed here meanwhile") }
+	res, _ := fx.resync(nil)
+	fx.drive.downloading = nil
+	if got := fx.read("a.txt"); got != "typed here meanwhile" {
+		t.Errorf("a.txt is %q: the edit made here was overwritten", got)
+	}
+	if len(res.Failed) != 1 {
+		t.Errorf("failed: %v, want a.txt to wait for the next sync", res.Failed)
+	}
+	// The next sync sees both edits and keeps both.
+	if res, _ := fx.resync(nil); len(res.Conflicted) != 1 || fx.read("a.txt") != "from the phone" {
+		t.Errorf("next sync: conflicts %v, a.txt %q", res.Conflicted, fx.read("a.txt"))
 	}
 }
 

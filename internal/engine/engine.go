@@ -753,14 +753,7 @@ func (s *run) download(rel string, rf gdrive.File, track func(int64)) (int64, er
 		return 0, fmt.Errorf("%s is not in the Drive listing", rel)
 	}
 	abs := s.abs(rel)
-	if fi, err := os.Lstat(abs); err == nil {
-		if _, scanned := s.local[rel]; !scanned {
-			return 0, errors.New("a local file now exists at this path; both copies were left untouched")
-		}
-		if !s.unchanged(rel, fi) {
-			return 0, errors.New("edited here after the scan; both copies were left untouched for the next sync")
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	if err := s.replaceable(rel, abs); err != nil {
 		return 0, err
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -777,6 +770,11 @@ func (s *run) download(rel string, rf gdrive.File, track func(int64)) (int64, er
 			return 0, err
 		}
 	}
+	// Again: the owner may have saved the file while it was downloading.
+	if err := s.replaceable(rel, abs); err != nil {
+		os.Remove(tmp)
+		return 0, err
+	}
 	if err := os.Rename(tmp, abs); err != nil {
 		os.Remove(tmp)
 		return 0, err
@@ -789,6 +787,25 @@ func (s *run) download(rel string, rf gdrive.File, track func(int64)) (int64, er
 		Root: s.opt.Root, Rel: rel, DriveID: rf.ID, Size: fi.Size(), MD5: rf.MD5,
 		LocalMTime: fi.ModTime().UnixNano(), SyncedAt: time.Now().Unix(),
 	})
+}
+
+// replaceable returns an error if a download to abs, the local path of rel,
+// would overwrite something the scan didn't see.
+func (s *run) replaceable(rel, abs string) error {
+	fi, err := os.Lstat(abs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	if _, scanned := s.local[rel]; !scanned {
+		return errors.New("a local file now exists at this path; both copies were left untouched")
+	}
+	if !s.unchanged(rel, fi) {
+		return errors.New("edited here after the scan; both copies were left untouched for the next sync")
+	}
+	return nil
 }
 
 func (s *run) fetch(rf gdrive.File, tmp string, track func(int64)) error {
