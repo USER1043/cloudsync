@@ -40,6 +40,8 @@ Replace this section when it changes; don't add to it.
 - Both run a build with rename detection, start-up reminders and instant
   pause. The CloudSync window and clickable notifications are built for both,
   and installed on Windows.
+- Installed on Fedora only: the tray icon fix (`ISSUES.md` #32), shorter waits
+  before an upload, and a check of Drive every minute.
 - What comes next is listed in `ISSUES.md` under "Next steps".
 
 ## Build and test

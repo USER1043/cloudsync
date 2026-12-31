@@ -42,8 +42,9 @@ In this order. Discuss the design with the owner before coding.
 7. **`client_secret.json` permissions** (#4).
 8. **Adaptive big-delete guard:** tune the threshold from the delete log
    once there is data. It must never loosen the guard silently.
-9. **Optional, only if the owner asks:** a Drive change-feed check every
-   ~10 min, on resume from sleep and on network return.
+9. **Install the build with #32, #33, the shorter waits and the one-minute
+   Drive check** on Windows (on Fedora since 2026-12-31), and check
+   that a phone edit arrives.
 
 ## Issues
 
@@ -76,6 +77,9 @@ In this order. Discuss the design with the owner before coding.
 | 29 | Hovering over the Windows tray icon showed nothing | fixed; confirmed by the owner |
 | 30 | A first sync keeps two copies of a file that has a different name or folder on each computer | fixed: reported before the first sync; tested with made-up files, not yet on a real first sync |
 | 31 | A kept folder's old record can point at a folder that was moved in Drive | fixed; verified live on Windows; installed on both systems |
+| 32 | The Linux tray icon stays green while files upload | fixed; confirmed by the owner on Fedora |
+| 33 | An edit saved while a newer version downloads was overwritten | fixed; tested with the fake Drive; installed on Fedora |
+| 34 | `TestInterruptedAsUploadFinishes` fails now and then | open |
 
 ## 1. Names that Windows can't store are skipped
 
@@ -651,3 +655,38 @@ In this order. Discuss the design with the owner before coding.
   `CloudSync-Test`, the build before the fix trashed the wrong folder and
   misplaced the new file; the fixed one did neither, and corrected the old
   build's records in one sync.
+
+## 32. The Linux tray icon stays green while files upload
+
+- **Found:** 2026-12-30, by the owner on Fedora.
+- **Symptom:** the tooltip and menu follow the sync, but the icon stays green
+  during an upload instead of turning blue. After an amber icon it stays
+  amber.
+- **Cause:** `newTrayItem` gives the D-Bus library the stored blue icon
+  itself, not a copy. The library writes each later icon into that same
+  slice, so the stored blue icon turns into whatever was shown last.
+  Reproduced on a private bus. Only blue is affected, as it is the icon the
+  tray starts with. Windows draws its icon with other code.
+- **Fix (2026-12-30):** the library gets a copy, and `TestTrayItem` goes
+  through a sequence of states. Confirmed by the owner on the real panel
+  (2026-12-31): blue during an upload, then green.
+
+## 33. An edit saved while a newer version downloads was overwritten
+
+- **Found:** 2026-12-30, by reading the engine before adding the Drive check
+  every minute, which makes downloads during work common.
+- **Cause:** `download` checked that the local file was as scanned before
+  fetching, but not again before putting the new version in its place. An edit
+  saved during a long download was lost.
+- **Fix:** it checks again just before (`replaceable`). The edit stays, and the
+  next sync sees both edits and keeps both.
+- **Known limit:** a program that has the file open and saves its old version
+  after the download makes an ordinary new edit, which replaces Drive's.
+
+## 34. `TestInterruptedAsUploadFinishes` fails now and then
+
+- **Found:** 2026-12-30: about 1 run in 150, also before that day's changes.
+- **Symptom:** "another upload started after the interruption".
+- **Likely cause:** with the run cancelled and a job waiting, the worker can
+  still take the job, as Go picks between the two at random. Harmless in use:
+  one more upload starts and is recorded.
