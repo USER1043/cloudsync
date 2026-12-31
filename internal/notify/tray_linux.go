@@ -78,12 +78,15 @@ func newTrayItem(conn *dbus.Conn, c Controls) (*trayItem, error) {
 	t.icons[t.state] = pixmaps(t.state)
 	t.snap, t.items = t.build()
 
+	// The library writes later icons into the slice it is given, so it gets a
+	// copy, not the one kept in t.icons.
+	first := slices.Clone(t.icons[t.state])
 	val := func(v any) *prop.Prop { return &prop.Prop{Value: v, Emit: prop.EmitTrue} }
 	var err error
 	t.props, err = prop.Export(conn, sniPath, prop.Map{sniIface: {
 		"Category": val("ApplicationStatus"), "Id": val("cloudsync"), "Title": val("CloudSync"),
 		"Status": val("Active"), "WindowId": val(int32(0)),
-		"IconName": val(""), "IconPixmap": val(t.icons[t.state]), "IconThemePath": val(""),
+		"IconName": val(""), "IconPixmap": val(first), "IconThemePath": val(""),
 		"OverlayIconName": val(""), "OverlayIconPixmap": val([]pixmap{}),
 		"AttentionIconName": val(""), "AttentionIconPixmap": val([]pixmap{}), "AttentionMovieName": val(""),
 		"ToolTip":    val(tooltip{Pixmap: []pixmap{}, Title: t.text}),

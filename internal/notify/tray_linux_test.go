@@ -179,6 +179,14 @@ func TestTrayItem(t *testing.T) {
 		t.Errorf("clicking Resume did %q", got)
 	}
 
+	// Every state shows its own icon, also one shown before (ISSUES.md #32).
+	for _, st := range []State{StateOK, StateBusy, StateOK, StateAttention, StateBusy, StateOK} {
+		item.setState(st, "CloudSync")
+		if !slices.Equal(pixels()[0].Data, pixmaps(st)[0].Data) {
+			t.Errorf("state %d shows the wrong icon", st)
+		}
+	}
+
 	// A panel that restarts gets the icon again.
 	desk.ReleaseName(watcherName)
 	desk.RequestName(watcherName, 0)
