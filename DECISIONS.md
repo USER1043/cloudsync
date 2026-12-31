@@ -97,9 +97,11 @@ and change one only after discussing it. Problems and open work are in
   re-checking is accepted. The README documents the trade-off ("When Drive
   is checked"). If wanted later: a change-feed check every ~10 min, on
   resume from sleep and on network return.
-- **Local edits upload live:** a watcher signal, then about 3 s of quiet
+- **Local edits upload live:** a watcher signal, then about 1 s of quiet
   (30 s at most), then a full local rescan compared with the state DB;
-  files changed in the last 2 s wait for the next pass. Also an hourly
+  files changed in the last second wait for the next pass (owner,
+  2026-12-30; before, 3 s and 2 s). A program that pauses longer than that
+  while saving gets a half-written file uploaded, and the full one right after. Also an hourly
   rescan and one on watcher overflow.
 
 ## Shutdown

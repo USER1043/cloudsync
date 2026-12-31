@@ -16,7 +16,7 @@ import (
 
 // settle is how long a file must go unmodified before a live pass uploads
 // it; a file changed more recently may still be being written.
-const settle = 2 * time.Second
+const settle = time.Second
 
 // session is what `cloudsync run` knows about a root once its catch-up with
 // Drive has run.

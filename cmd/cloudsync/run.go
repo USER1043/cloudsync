@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	quiet        = 3 * time.Second  // a live pass waits for the folder to be still this long
+	quiet        = time.Second      // a live pass waits for the folder to be still this long
 	maxDelay     = 30 * time.Second // but no longer than this after the first change, if changes never stop
 	rescanEvery  = time.Hour        // a pass even without changes, in case the watcher missed one
 	flushTimeout = 40 * time.Second // the last pass at exit gives up after this, inside Fedora's 45 s stop timeout
